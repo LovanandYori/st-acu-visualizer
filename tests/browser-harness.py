@@ -756,6 +756,12 @@ Object.assign(window.AutoCardUpdaterAPI, {
 window.__filled = (keys) => ({ is_user: false, mes: 'a', TavernDB_ACU_IsolatedData: { '': { storageFrame: { version: 2,
   logEntries: [{ source: 'auto_fill', filledSheetKeys: keys, changedSheetKeys: keys }] } } } });
 window.__data.sheet_b.updateConfig = { updateFrequency: 3 };
+const __ctx0 = window.SillyTavern.getContext;
+window.SillyTavern.getContext = () => { const c = __ctx0(); Object.assign(c.eventTypes, { GENERATION_STARTED: 'generation_started',
+  GENERATION_ENDED: 'generation_ended', MESSAGE_RECEIVED: 'message_received' }); return c; };
+window.__emit = (e, ...a) => (listeners[e] || []).forEach(f => f(...a));
+window.__infos = [];
+window.toastr.info = (m) => window.__infos.push(String(m));
 window.__stChat = [{ is_user: false, mes: 'greeting' }, { is_user: true, mes: 'u' }, window.__filled(['sheet_a', 'sheet_b']),
                    { is_user: true, mes: 'u' }, { is_user: false, mes: 'a' }, { is_user: true, mes: 'u' }, { is_user: false, mes: 'a' }];
 """
@@ -794,8 +800,19 @@ window.__stChat = [{ is_user: false, mes: 'greeting' }, { is_user: true, mes: 'u
     fs_back = pg.evaluate(hint)
     check('T24 fill-start stops the breathing at once; it returns after the fill poll settles with the gap still there',
           not fs_off['on'] and fs_back['on'], json.dumps([fs_off['on'], fs_back['on']]))
-    # 点 ⚡：立刻停
-    pg.evaluate("() => document.querySelector('#acu-btn-manual-update').click()"); pg.wait_for_timeout(200)
+    # 酒馆开始生成回复：立刻停。流式输出时新楼已经进了 chat、数据库中途还发了通知，也不能把它当成漏填亮起来
+    pg.evaluate("() => window.__emit('generation_started', 'normal', {}, false)"); pg.wait_for_timeout(300)
+    gen_off = pg.evaluate(hint)
+    pg.evaluate("() => { window.__stChat.push({ is_user: true, mes: 'u' }, { is_user: false, mes: 'streaming…' }); window.__notify(); }"); pg.wait_for_timeout(1500)
+    gen_mid = pg.evaluate(hint)
+    pg.evaluate("() => { window.__emit('message_received', window.__stChat.length - 1); window.__emit('generation_ended', window.__stChat.length - 1); }"); pg.wait_for_timeout(2200)
+    gen_done = pg.evaluate(hint)
+    check('T24 no hint while the host is generating (even with the streaming floor already in chat); back once it ends unfilled',
+          not gen_off['on'] and not gen_mid['on'] and gen_done['on'] and '攒了 2 层' in gen_done['title'], json.dumps([gen_off['on'], gen_mid['on'], gen_done['title']], ensure_ascii=False))
+    # 点 ⚡：先弹一句是哪几张表（手机上没有悬停），立刻停
+    pg.evaluate("() => { window.__infos.length = 0; document.querySelector('#acu-btn-manual-update').click(); }"); pg.wait_for_timeout(200)
+    said = pg.evaluate("() => window.__infos.filter(m => m.includes('漏填'))")
+    check('T24 tapping the breathing ⚡ says which tables are overdue', len(said) == 1 and '主角信息' in said[0] and '背包' in said[0], json.dumps(said, ensure_ascii=False))
     clicked = pg.evaluate(hint)
     pg.wait_for_timeout(3400)
     relit = pg.evaluate(hint)
@@ -828,6 +845,19 @@ window.__stChat = [{ is_user: false, mes: 'greeting' }, { is_user: true, mes: 'u
     pg.wait_for_timeout(3200)
     fl = pg.evaluate(hint)
     check('T24 float-ball form: the ⚡ inside the (closed) window still gets the hint', fl['on'], json.dumps(fl, ensure_ascii=False))
+    fball = "() => { const b = document.getElementById('acu-float-ball'); return { on: b.classList.contains('acu-float-overdue'), title: b.title, ring: getComputedStyle(b, '::before').animationName }; }"
+    b0 = pg.evaluate(fball)
+    bb = pg.evaluate("() => { const r = document.getElementById('acu-float-ball').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }")
+    pg.mouse.click(bb[0], bb[1]); pg.wait_for_timeout(300)
+    b1 = pg.evaluate(fball)
+    pg.mouse.click(bb[0], bb[1]); pg.wait_for_timeout(300)
+    b2 = pg.evaluate(fball)
+    check('T24 float-ball form: the main ball breathes while collapsed, not while expanded (×), and again after collapsing',
+          b0['on'] and b0['ring'] == 'acuOverdueSheen' and '主角信息' in b0['title'] and not b1['on'] and b1['title'] == '收起' and b2['on'],
+          json.dumps([b0, b1, b2], ensure_ascii=False))
+    pg.evaluate("() => { window.__stChat[6] = window.__filled(['sheet_a']); window.__notify(); }"); pg.wait_for_timeout(1200)
+    b3 = pg.evaluate(fball)
+    check('T24 float-ball form: the ball stops once the gap is filled', not b3['on'] and b3['title'] == '数据库前端', json.dumps(b3, ensure_ascii=False))
     check('T0 no page errors (overdue hint, float run)', not errs, '; '.join(errs)[:200])
     b.close()
 

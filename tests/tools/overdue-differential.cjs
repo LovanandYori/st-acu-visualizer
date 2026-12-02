@@ -37,7 +37,7 @@ const src = readSource(process.env.FRONT || undefined);
 const block = sliceRange(src, "    const OVERDUE_BREATH_CLASS = 'acu-overdue-breath';", '    const getReplacedInfoForMesid', 'overdue hint block');
 const mine = vm.runInNewContext(buildScope([
   'const getConfig = () => ({}); const getCore = () => ({}); const getHostChat = () => [];',
-  'let bulkOpActive = false; let fillPollTimer = null; let catchupTimer = null;', block,
+  'let bulkOpActive = false; let fillPollTimer = null; let catchupTimer = null; let hostGenerating = false;', block,
 ], '{ frontier: resolveFillFrontier, compute: computeOverdueSheets }'),
   { localStorage: { getItem: () => null, setItem() {} }, setTimeout, clearTimeout, console });
 

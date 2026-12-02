@@ -1993,6 +1993,13 @@
                     content: ''; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px;
                     border-radius: 50% !important; background: var(--acu-highlight, #e74c3c); border: 1px solid var(--acu-bg-panel);
                 }
+                /* 漏填提醒：主球外圈一道同色的环慢慢明暗。不动主球自己的 transform（拖动、吸附都在用） */
+                #acu-float-ball.acu-float-ball.acu-float-overdue { opacity: 1; }
+                #acu-float-ball.acu-float-ball.acu-float-overdue::before {
+                    content: ''; position: absolute; inset: -4px; border-radius: 50% !important; pointer-events: none;
+                    border: 2px solid currentColor; animation: acuOverdueSheen 2.6s ease-in-out infinite;
+                }
+                @media (prefers-reduced-motion: reduce) { #acu-float-ball.acu-float-ball.acu-float-overdue::before { animation: none; opacity: 0.7; } }
                 /* 小球列：竖排，主球在下半屏时往上展开（column-reverse 让第一个小球最贴近主球） */
                 #acu-float-menu.acu-float-menu {
                     position: fixed; z-index: 20004; display: none; flex-direction: column; gap: 10px;
@@ -3856,8 +3863,20 @@ ${allTableNames.map(tName => {
         return false;
     };
 
+    // hostGenerating 靠酒馆的「生成结束」事件复位；酒馆偶尔漏发时它会一直为真。这里再看一眼酒馆的停止按钮：
+    // 按钮已经藏起来了就不算在生成，免得漏填提醒被卡到下一次生成结束。
+    const hostStillGenerating = () => {
+        if (!hostGenerating) return false;
+        try {
+            const stop = document.getElementById('mes_stop');
+            if (stop && getComputedStyle(stop).display === 'none') return false;
+        } catch (_) {}
+        return true;
+    };
     let overdueList = [];
     let overdueTimer = null;
+    let overdueWarned = false;
+    let overdueBallBaseTitle = null;
     // status：off = 开关关着；unsupported = 数据库太旧（没有 isTableFillInProgress / getTableHistoryContext，
     // 1.4.2 起才都有）；busy = 正在填表，稍后再看；ok = 算出来了
     const evaluateOverdue = () => {
@@ -3867,8 +3886,9 @@ ${allTableNames.map(tName => {
         if (!api || typeof api.exportTableAsJson !== 'function'
             || typeof api.isTableFillInProgress !== 'function'
             || typeof api.getTableHistoryContext !== 'function') return none('unsupported');
-        // 前端自己知道的「正在写」：批量删、填表稳定轮询、⚡ 追平轮询
-        if (bulkOpActive || fillPollTimer || catchupTimer) return none('busy');
+        // 前端自己知道的「还没到该算的时候」：批量删、填表稳定轮询、⚡ 追平轮询，以及酒馆正在生成回复——
+        // 流式输出时新楼已经在 chat 里了，但数据库要等它生成完才会填；重新生成（滑动）时同理。
+        if (bulkOpActive || fillPollTimer || catchupTimer || hostStillGenerating()) return none('busy');
         let filling = true;
         try { filling = !!api.isTableFillInProgress(); } catch (_) {}
         if (filling) return none('busy');
@@ -3897,22 +3917,41 @@ ${allTableNames.map(tName => {
         return { status: 'ok', list: res.overdue };
     };
     // 把最近一次算出的结果画到 ⚡ 键上。导航栏每次重渲染都会重建按钮，所以渲染完也要调一次。
+    const overdueSummaryText = () =>
+        `有 ${overdueList.length} 张表漏填：${overdueList.map((o) => `${o.name} 攒了 ${o.pending} 层、每 ${o.freq} 层一填`).join('；')}`;
     const applyOverdueHint = () => {
+        const on = overdueList.length > 0;
+        // 悬浮球形态下 ⚡ 藏在表格窗口里，平时看不到：主球收着的时候也跟着呼吸（展开/开着窗口时主球是 ×，不加）
+        try {
+            const ball = document.getElementById('acu-float-ball');
+            if (ball) {
+                const idle = !ball.classList.contains('active');
+                const wasOn = ball.classList.contains('acu-float-overdue');
+                ball.classList.toggle('acu-float-overdue', on && idle);
+                if (idle && on) {
+                    // 第一次加上时记下主球原来的悬停文字，熄灭时还回去
+                    if (!wasOn) overdueBallBaseTitle = ball.title;
+                    ball.title = `数据库前端（${overdueSummaryText()}。点开「表格」，按 ⚡ 追平）`;
+                } else if (idle && wasOn && overdueBallBaseTitle !== null) {
+                    ball.title = overdueBallBaseTitle;
+                }
+            }
+        } catch (_) {}
         try {
             const { $ } = getCore();
             const $btn = $('#acu-btn-manual-update');
             if (!$btn.length) return;
-            const on = overdueList.length > 0;
             $btn.toggleClass(OVERDUE_BREATH_CLASS, on);
-            $btn.attr('title', on
-                ? `立即手动更新（有 ${overdueList.length} 张表漏填：${overdueList.map((o) => `${o.name} 攒了 ${o.pending} 层、每 ${o.freq} 层一填`).join('；')}）`
-                : '立即手动更新');
+            $btn.attr('title', on ? `立即手动更新（${overdueSummaryText()}）` : '立即手动更新');
         } catch (_) {}
     };
     const runOverdueCheck = () => {
         overdueTimer = null;
         let res = null;
-        try { res = evaluateOverdue(); } catch (e) { console.warn('[ACU-UI] 漏填提醒计算失败:', e); }
+        try { res = evaluateOverdue(); } catch (e) {
+            // 多半是聊天里有形状不对的存档帧：每次都会失败，只说一次
+            if (!overdueWarned) { overdueWarned = true; console.warn('[ACU-UI] 漏填提醒算不出来，本次页面不再提示这条:', e); }
+        }
         overdueList = res ? res.list : [];
         applyOverdueHint();
         if (res && res.status === 'busy') scheduleOverdueCheck(OVERDUE_BUSY_RECHECK_MS);
@@ -5301,6 +5340,8 @@ ${allTableNames.map(tName => {
             ball.className = `acu-float-ball acu-theme-${config.theme}${busy ? ' active' : ''}${floatOptionsHtml && !busy ? ' acu-float-has-dot' : ''}${dragging ? ' dragging' : ''}`;
             ball.title = busy ? '收起' : (floatOptionsHtml ? '数据库前端（有新的行动选项）' : '数据库前端');
             ball.innerHTML = `<i class="fa-solid ${busy ? 'fa-xmark' : 'fa-table-list'}"></i>`;
+            // className / title 刚被重写：把漏填提醒画回主球
+            applyOverdueHint();
         }
         renderFloatMenu(config);
         if (floatView) { positionFloatWindow(); requestAnimationFrame(positionFloatWindow); }
@@ -6319,6 +6360,8 @@ const checkRowChanged = (realIdx, row) => {
         $('#acu-btn-manual-update').off('click').on('click', async function(e) {
             e.preventDefault(); e.stopPropagation();
             if (isEditingOrder) return;
+            // 手机上没有悬停，看不到是哪几张表：亮着的时候点一下，先说一声
+            if (overdueList.length > 0 && window.toastr) window.toastr.info(overdueSummaryText(), { timeOut: 4000 });
             // 点了就先停掉呼吸；过几秒重新算（没追平、或在确认框里点了取消，会再亮起来）
             resetOverdueHint(3000);
             const core = getCore();
@@ -7556,6 +7599,8 @@ const checkRowChanged = (realIdx, row) => {
                              if (dryRun || type === 'quiet' || (params && params.quiet_prompt)) return;
                              hostGenerating = true;
                              scheduleSync();
+                             // 开始生成：漏填提醒先停（生成完、数据库填完再重新算）。稍等一下，让酒馆先把停止按钮亮出来
+                             scheduleOverdueCheck(300);
                          });
                          const onGenerationSettled = () => {
                              hostGenerating = false;

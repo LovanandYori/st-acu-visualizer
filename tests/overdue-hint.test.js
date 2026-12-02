@@ -37,6 +37,10 @@ function makeEnv(opts = {}) {
   const btn = { length: opts.noButton ? 0 : 1, classes: new Set(), title: '立即手动更新',
     toggleClass(c, on) { on ? this.classes.add(c) : this.classes.delete(c); return this; },
     attr(k, v) { if (k === 'title') this.title = v; return this; } };
+  const warns = [];
+  // 悬浮球形态的主球（默认没有 = 默认形态）
+  const ball = opts.ball ? { title: '数据库前端', classes: new Set(opts.ballActive ? ['active'] : []),
+    classList: { contains(c) { return ball.classes.has(c); }, toggle(c, on) { on ? ball.classes.add(c) : ball.classes.delete(c); } } } : null;
   const state = {
     config: { overdueHint: true, ...(opts.config || {}) },
     api: opts.api === undefined ? null : opts.api,
@@ -50,25 +54,28 @@ function makeEnv(opts = {}) {
     },
     setTimeout: (fn, ms) => { timers.push({ fn, ms, id: timers.length + 1, live: true }); return timers.length; },
     clearTimeout: (id) => { const t = timers.find(x => x.id === id); if (t) t.live = false; },
-    console: { ...console, warn() {} },
+    console: { ...console, warn: (...a) => { warns.push(a); } },
+    document: { getElementById: (id) => (id === 'acu-float-ball' ? ball : id === 'mes_stop' ? (opts.stopButton || null) : null) },
+    getComputedStyle: (el) => ({ display: el.display }),
   };
   const api = vm.runInNewContext(buildScope([
     'const getConfig = () => __deps.config;',
     'const getCore = () => ({ getDB: () => __deps.api, $: () => __deps.btn });',
     'const getHostChat = () => __deps.chat;',
-    'let bulkOpActive = false; let fillPollTimer = null; let catchupTimer = null;',
+    'let bulkOpActive = false; let fillPollTimer = null; let catchupTimer = null; let hostGenerating = false;',
     block,
   ], `{
     compute: computeOverdueSheets, frontier: resolveFillFrontier, evaluate: evaluateOverdue,
     run: runOverdueCheck, schedule: scheduleOverdueCheck, reset: resetOverdueHint, apply: applyOverdueHint,
     list: () => overdueList, learned: () => getLearnedGlobalSkip(),
-    setBusy: (k, v) => { if (k === 'bulk') bulkOpActive = v; if (k === 'fill') fillPollTimer = v; if (k === 'catchup') catchupTimer = v; },
+    setBusy: (k, v) => { if (k === 'bulk') bulkOpActive = v; if (k === 'fill') fillPollTimer = v; if (k === 'catchup') catchupTimer = v; if (k === 'generating') hostGenerating = v; },
+    summary: overdueSummaryText,
     CLASS: OVERDUE_BREATH_CLASS, KEY: STORAGE_KEY_OVERDUE_SKIP,
   }`), sandbox);
   state.btn = btn;
   const liveTimers = () => timers.filter(t => t.live);
   const fire = () => { const t = liveTimers()[0]; if (!t) return false; t.live = false; t.fn(); return true; };
-  return { api, state, store, btn, timers, liveTimers, fire };
+  return { api, state, store, btn, ball, warns, timers, liveTimers, fire };
 }
 
 const names = (res) => res.overdue.map(o => `${o.name}:${o.pending}/${o.freq}`);
@@ -243,10 +250,19 @@ section('[H-6] 什么时候不算');
   eq(st(makeEnv({ api: makeApi({ getTableHistoryContext: undefined }), chat: overdueChat() })), 'unsupported:0', '数据库没有 getTableHistoryContext');
   eq(st(makeEnv({ api: makeApi({ isTableFillInProgress: () => true }), chat: overdueChat() })), 'busy:0', '数据库说正在填表');
   eq(st(makeEnv({ api: makeApi({ isTableFillInProgress: () => { throw new Error('x'); } }), chat: overdueChat() })), 'busy:0', '问数据库忙不忙时抛错 → 当作忙（不乱亮）');
-  for (const k of ['bulk', 'fill', 'catchup']) {
+  for (const k of ['bulk', 'fill', 'catchup', 'generating']) {
     const env = makeEnv({ api: makeApi(), chat: overdueChat() });
-    env.api.setBusy(k, k === 'bulk' ? true : 7);
-    eq(st(env), 'busy:0', `前端自己正在写（${k}）`);
+    env.api.setBusy(k, (k === 'bulk' || k === 'generating') ? true : 7);
+    eq(st(env), 'busy:0', k === 'generating' ? '酒馆正在生成回复（流式输出时新楼已在 chat 里，数据库还没轮到填）' : `前端自己正在写（${k}）`);
+  }
+  {
+    // 酒馆漏发「生成结束」时 hostGenerating 会一直为真：停止按钮已经藏起来就不算
+    const stuck = makeEnv({ api: makeApi(), chat: overdueChat(), stopButton: { display: 'none' } });
+    stuck.api.setBusy('generating', true);
+    eq(st(stuck), 'ok:1', '标记说在生成、但酒馆的停止按钮已藏起 → 不算在生成');
+    const real = makeEnv({ api: makeApi(), chat: overdueChat(), stopButton: { display: 'flex' } });
+    real.api.setBusy('generating', true);
+    eq(st(real), 'busy:0', '停止按钮亮着 → 确实在生成');
   }
   eq(st(makeEnv({ api: makeApi(), chat: [] })), 'ok:0', '没有打开的聊天（getHostChat 给空数组）');
   eq(st(makeEnv({ api: makeApi(), chat: null })), 'ok:0', '拿不到聊天');
@@ -385,6 +401,22 @@ section('[H-8] 画到 ⚡ 键上');
   eq(env.api.list().length, 1, '结果照样记着，等按钮出现时由渲染补画');
 }
 {
+  // 悬浮球形态：主球收着时跟着亮，展开（×）时不加
+  const env = makeEnv({ api: makeApi(), chat: overdueChat(), ball: true });
+  env.api.run();
+  ok(env.ball.classes.has('acu-float-overdue'), '悬浮球形态：主球收着 → 主球也亮');
+  ok(env.ball.title.includes('甲') && env.ball.title.includes('⚡'), '主球的悬停文字说明是哪张表、去哪里追平');
+  env.state.chat.splice(4, 1, filled(['sheet_a']));
+  env.api.run();
+  ok(!env.ball.classes.has('acu-float-overdue'), '补上了 → 主球不亮');
+  eq(env.ball.title, '数据库前端', '主球的悬停文字还回原样（浏览器场景里查出来的：之前熄灭后还留着漏填那句）');
+  const open = makeEnv({ api: makeApi(), chat: overdueChat(), ball: true, ballActive: true });
+  open.api.run();
+  ok(!open.ball.classes.has('acu-float-overdue') && open.ball.title === '数据库前端', '主球展开着（×）→ 不加、不改它的文字');
+  ok(open.btn.classes.has(open.api.CLASS), '窗口里的 ⚡ 照常亮');
+  eq(open.api.summary(), '有 1 张表漏填：甲 攒了 1 层、每 1 层一填', '点 ⚡ 时弹的那句话（手机上看不到悬停文字）');
+}
+{
   const bad = overdueChat();
   bad[2] = slotMsg({ storageFrame: frame({ sheetTimelineEvents: 'x' }) });
   const env = makeEnv({ api: makeApi(), chat: bad });
@@ -392,6 +424,8 @@ section('[H-8] 画到 ⚡ 键上');
   let threw = false;
   try { env.api.run(); } catch (_) { threw = true; }
   ok(!threw && env.api.list().length === 0 && !env.btn.classes.has(env.api.CLASS), '聊天里有形状不对的存档帧 → 算不出来，不亮、不往外抛');
+  env.api.run(); env.api.run();
+  eq(env.warns.length, 1, '每次都会失败的事只在控制台说一次');
 }
 {
   const env = makeEnv({ api: makeApi({ exportTableAsJson: () => { throw new Error('炸了'); } }), chat: overdueChat() });
