@@ -66,6 +66,8 @@ function makeWorld({ chat = [], noChat = false } = {}) {
     'let hostGenerating = false;', 'let optionsSendSuppressedKey = null;',
     // 悬浮球形态（V17.8.1）另有分支，这里测的是默认形态
     'const isFloatMode = () => false;',
+    // 漏填提醒（V17.8.7）也挂在这些楼层事件上，它自己的行为由 overdue-hint 套件守
+    'const scheduleOverdueCheck = () => {};',
     decl.latestKey, decl.note, decl.show, decl.sync, decl.suppress, decl.floorEvents,
   ], `{
     latestKey: getLatestFloorKey, note: noteOptionDataChange, shouldShow: shouldShowOptions,

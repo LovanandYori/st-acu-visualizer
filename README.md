@@ -33,6 +33,7 @@ SillyTavern 的「SP·数据库」可视化前端扩展。在聊天区渲染数�
 - 被替换的正文：数据库正文替换成功后，默认在最新一层楼顶部内嵌可收起的原文框（与行动选项同款嵌入），可一键复制替换前原文；设置→正文替换可开关、选仅最新一层或全部楼层、选楼层顶部或底部（选项上方）
 - 仪表盘自定义（槽位绑定表格）
 - 底部按钮：打开数据库工作台（V2 新 UI）、打开表格编辑器、一键追平所选表未填楼层、全能设置、收起/展开
+- 漏填提醒：有表攒够了该填的楼层却没填（自动填表关着、填表失败、被跳过）时，⚡ 键轻轻呼吸，鼠标悬停可看是哪几张表、各攒了几层；数据库正在填表时不亮。需要数据库 `1.4.2` 及以上，可在「全能设置 → 布局与样式 → 漏填提醒」关闭
 - 主题：数据库 UI 风格下拉（关闭/苹果/香薰衣草）+ 前端 17 主题（含「透线 · 纯白」「透线 · 纯黑」）；点击兜底保证追平/填表后数据即时可见
 - 运行时数据提示：数据库内存态更新（未落盘聊天）时前端 toast 提示，避免误当已保存
 
@@ -41,7 +42,7 @@ SillyTavern 的「SP·数据库」可视化前端扩展。在聊天区渲染数�
 - **本仓库维护**：SillyTavern（ST 酒馆）+ 数据库 [`AlbusKen/shujuku`](https://github.com/AlbusKen/shujuku)
 - **原样保留（未实测）**：TauriTavern（TT 酒馆）`2.3.0` + 数据库 [`shuiyue-cmyk/shujuku-rebuild`](https://github.com/shuiyue-cmyk/shujuku-rebuild)，即原仓库 V17.7.5 时的主基线
 
-**当前版本 V17.8.6 适配 ST 库 `1.3.7`（`c45d50e`）；TT 部分沿用 V17.7.5 时的 TT 酒馆 `2.3.0`（`a1855be4`）+ TT 库 `9.10.3`（`93eca17`）。**
+**当前版本 V17.8.7 适配 ST 库 `1.4.3`（`4a18861`）；TT 部分沿用 V17.7.5 时的 TT 酒馆 `2.3.0`（`a1855be4`）+ TT 库 `9.10.3`（`93eca17`）。**
 
 > ST 库自 `1.0.0` 起**重置了版本号**（此前为 9.x）并更名，故同一仓出现了两条并行的版本序列。
 > 表格里 ST 列写的都是该库**自己 manifest 里的 version**，未做任何换算。
@@ -50,6 +51,7 @@ SillyTavern 的「SP·数据库」可视化前端扩展。在聊天区渲染数�
 
 | 前端版本 | ST 数据库 | TT 数据库（shujuku-rebuild） |
 |---|---|---|
+| V17.8.7（本 fork） | 1.4.3（`4a18861`） | 9.10.3（未实测） |
 | V17.8.6（本 fork） | 1.3.7（`c45d50e`） | 9.10.3（未实测） |
 | V17.8.5（本 fork） | 1.3.5（`85ebff0`） | 9.10.3（未实测） |
 | V17.8.4（本 fork） | 1.3.1（`e284f00`） | 9.10.3（未实测） |
@@ -80,21 +82,22 @@ SillyTavern 的「SP·数据库」可视化前端扩展。在聊天区渲染数�
 - 四改：Crino（原仓库 [shuiyue-cmyk/st-acu-visualizer](https://github.com/shuiyue-cmyk/st-acu-visualizer)，V16.4 ~ V17.7.5）
 - 现维护（本 fork，ST 酒馆侧）：LovanandYori
 - 思路借鉴：九颜、Zaria
+- 漏填提醒（V17.8.7）源自社区贡献的独立脚本「可视化DLC」
 
 ### 测试
 
 零依赖，改完代码跑一下：
 
 ```bash
-node tests/run-all.js                        # 395 项断言
+node tests/run-all.js                        # 551 项断言（V17.8.7）
 python tests/sabotage-matrix.py              # 注入矩阵：验证测试本身有效
-node tests/run-all.js --db <ST库>              # 附带数据库契约（ST 库 1.3.7 时共 466 项，数据库更新后必跑）
+node tests/run-all.js --db <ST库>              # 附带数据库契约（ST 库 1.4.3 时共 598 项，数据库更新后必跑）
 ```
 
 另有一份浏览器场景测试（需要 Python + Playwright + Chromium，不是零依赖）：用假的酒馆页面和按数据库 1.2.9 行为写的假数据库，回放自动填表高亮、换聊天、多选删除、空表诊断等 14 个场景：
 
 ```bash
-python3 -I tests/browser-harness.py index.js   # V17.7.6 应为 26/26
+python3 -I tests/browser-harness.py index.js   # V17.8.7 应为 115/115
 ```
 
 所守契约与设计取舍见 [`tests/README.md`](tests/README.md)。

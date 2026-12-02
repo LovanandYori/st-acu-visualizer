@@ -744,4 +744,91 @@ with sync_playwright() as p:
     check('T0 no page errors (theme run)', not errs, '; '.join(errs)[:200])
     b.close()
 
+    # T24 (V17.8.7): 漏填提醒。假数据库补上 1.4.2 起才有的 isTableFillInProgress，以及 getTableHistoryContext /
+    # getUpdateConfigParams；聊天里第 2 楼带一条「主角信息、背包都填过」的 V2 记录，后面又来了两楼 AI。
+    OVERDUE_DB = r"""
+window.__busy = false;
+Object.assign(window.AutoCardUpdaterAPI, {
+  isTableFillInProgress: () => window.__busy,
+  getTableHistoryContext: () => ({ version: 1, chatId: window.__chat, characterId: 0, groupId: null, isolationKey: '' }),
+  getUpdateConfigParams: () => ({ autoUpdateThreshold: 3, autoUpdateFrequency: 1, updateBatchSize: 2, autoUpdateTokenThreshold: 0 }),
+});
+window.__filled = (keys) => ({ is_user: false, mes: 'a', TavernDB_ACU_IsolatedData: { '': { storageFrame: { version: 2,
+  logEntries: [{ source: 'auto_fill', filledSheetKeys: keys, changedSheetKeys: keys }] } } } });
+window.__data.sheet_b.updateConfig = { updateFrequency: 3 };
+window.__stChat = [{ is_user: false, mes: 'greeting' }, { is_user: true, mes: 'u' }, window.__filled(['sheet_a', 'sheet_b']),
+                   { is_user: true, mes: 'u' }, { is_user: false, mes: 'a' }, { is_user: true, mes: 'u' }, { is_user: false, mes: 'a' }];
+"""
+    hint = """() => { const b = document.querySelector('#acu-btn-manual-update'); const cs = getComputedStyle(b);
+        return { on: b.classList.contains('acu-overdue-breath'), title: b.title, anim: cs.animationName,
+                 ring: getComputedStyle(b, '::after').content !== 'none' }; }"""
+    b, pg, errs = boot(p, post_mock=OVERDUE_DB)
+    early = pg.evaluate(hint)
+    pg.wait_for_timeout(3000)
+    h = pg.evaluate(hint)
+    check('T24 overdue table makes the ⚡ button breathe shortly after load (not instantly)',
+          not early['on'] and h['on'] and h['anim'] == 'acuOverdueScale' and h['ring'], json.dumps([early, h], ensure_ascii=False))
+    check('T24 tooltip names the overdue table only (背包 fills every 3 floors, has 2)',
+          '主角信息' in h['title'] and '攒了 2 层' in h['title'] and '背包' not in h['title'], h['title'])
+    open_tab(pg, '背包')
+    check('T24 hint survives a re-render that rebuilds the nav bar', pg.evaluate(hint)['on'])
+    # 数据库开始填表：通知一来就停；填表结束但没填上（失败）：几秒后自己再亮
+    pg.evaluate("() => { window.__busy = true; window.__notify(); }"); pg.wait_for_timeout(1200)
+    busy = pg.evaluate(hint)
+    pg.evaluate("() => { window.__busy = false; }"); pg.wait_for_timeout(4600)
+    after_fail = pg.evaluate(hint)
+    check('T24 no hint while the database reports a fill in progress; comes back by itself if the fill left the gap',
+          not busy['on'] and busy['title'] == '立即手动更新' and after_fail['on'], json.dumps([busy, after_fail], ensure_ascii=False))
+    # 填上了：最新一楼带了填表记录，数据库发通知
+    pg.evaluate("() => { window.__stChat[6] = window.__filled(['sheet_a']); window.__notify(); }"); pg.wait_for_timeout(1200)
+    done = pg.evaluate(hint)
+    check('T24 hint clears once the latest floor carries a fill record', not done['on'] and done['title'] == '立即手动更新', json.dumps(done, ensure_ascii=False))
+    # 又来两楼没填：背包也攒够 3 层（第 3、4 楼 + 这一楼）……先只来一楼
+    pg.evaluate("() => { window.__stChat.push({ is_user: true, mes: 'u' }, { is_user: false, mes: 'a' }); window.__notify(); }"); pg.wait_for_timeout(1200)
+    again = pg.evaluate(hint)
+    check('T24 a new unfilled floor lights it up again, now with both tables', again['on'] and '主角信息' in again['title'] and '背包' in again['title'], again['title'])
+    # 数据库发「填表开始」（1.4.2 起自动填表也发）：立刻停；这一轮没填上，稳定轮询结束后自己再亮
+    pg.evaluate("() => window.__fillStart()"); pg.wait_for_timeout(200)
+    fs_off = pg.evaluate(hint)
+    pg.wait_for_timeout(12500)
+    fs_back = pg.evaluate(hint)
+    check('T24 fill-start stops the breathing at once; it returns after the fill poll settles with the gap still there',
+          not fs_off['on'] and fs_back['on'], json.dumps([fs_off['on'], fs_back['on']]))
+    # 点 ⚡：立刻停
+    pg.evaluate("() => document.querySelector('#acu-btn-manual-update').click()"); pg.wait_for_timeout(200)
+    clicked = pg.evaluate(hint)
+    pg.wait_for_timeout(3400)
+    relit = pg.evaluate(hint)
+    check('T24 clicking ⚡ stops the breathing at once; it resumes if nothing was caught up', not clicked['on'] and relit['on'], json.dumps([clicked['on'], relit['on']]))
+    # 设置里关掉
+    pg.evaluate("() => document.querySelector('#acu-btn-settings').click()"); pg.wait_for_timeout(300)
+    row = pg.evaluate("() => { const c = document.querySelector('#cfg-overdue-hint'); return c ? c.checked : null; }")
+    pg.evaluate("() => document.querySelector('#cfg-overdue-hint').click()"); pg.wait_for_timeout(300)
+    off = pg.evaluate(hint)
+    pg.evaluate("() => document.querySelector('#cfg-overdue-hint').click()"); pg.wait_for_timeout(300)
+    on_again = pg.evaluate(hint)
+    check('T24 settings switch (on by default) turns the hint off and back on', row is True and not off['on'] and on_again['on'], f'checked={row} off={off["on"]} on={on_again["on"]}')
+    # 切到别的聊天：先停；新聊天没有漏填就一直不亮
+    pg.evaluate("() => { window.__stChat = [{ is_user: false, mes: 'greeting' }]; window.__switchChat('B'); }"); pg.wait_for_timeout(300)
+    sw = pg.evaluate(hint)
+    pg.wait_for_timeout(2000)
+    sw2 = pg.evaluate(hint)
+    check('T24 switching to a chat with only a greeting: hint goes away and stays away', not sw['on'] and not sw2['on'], json.dumps([sw['on'], sw2['on']]))
+    check('T0 no page errors (overdue hint run)', not errs, '; '.join(errs)[:200])
+    b.close()
+    # 数据库没有 isTableFillInProgress（1.4.2 之前）：不提醒
+    b, pg, errs = boot(p, post_mock=OVERDUE_DB + "delete window.AutoCardUpdaterAPI.isTableFillInProgress;")
+    pg.wait_for_timeout(3200)
+    old = pg.evaluate(hint)
+    check('T24 older database without isTableFillInProgress: never hints', not old['on'] and old['title'] == '立即手动更新', json.dumps(old, ensure_ascii=False))
+    check('T0 no page errors (overdue hint, old db run)', not errs, '; '.join(errs)[:200])
+    b.close()
+    # 悬浮球形态：⚡ 在收起的窗口里，类照样加上（打开表格窗口就能看到）
+    b, pg, errs = boot(p, {'floatBall': True}, wait_state='attached', post_mock=OVERDUE_DB)
+    pg.wait_for_timeout(3200)
+    fl = pg.evaluate(hint)
+    check('T24 float-ball form: the ⚡ inside the (closed) window still gets the hint', fl['on'], json.dumps(fl, ensure_ascii=False))
+    check('T0 no page errors (overdue hint, float run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
 print(f'\n{sum(results)}/{len(results)} passed')

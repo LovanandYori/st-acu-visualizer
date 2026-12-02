@@ -2,7 +2,7 @@
     'use strict';
     
     const SCRIPT_ID = 'acu_visualizer_ui_v20_pagination';
-    const EXT_VERSION = '17.8.6'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
+    const EXT_VERSION = '17.8.7'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
     const STORAGE_KEY_TABLE_ORDER = 'acu_table_order';
     const STORAGE_KEY_ACTION_ORDER = 'acu_action_order';
     const STORAGE_KEY_ACTIVE_TAB = 'acu_active_tab';
@@ -250,6 +250,8 @@
             pendingDeleteRowIds.clear();
             selectedRows.clear();
             renderInterface(true);
+            // 表格变了（填表结束 / 追平 / 手改）：重新看一眼还有没有漏填的表
+            scheduleOverdueCheck(800);
             if (hadRowIntent && window.toastr) {
                 window.toastr.info('数据已更新，待删除/选中标记已清除，请重新选择。', { timeOut: 3000 });
             }
@@ -296,7 +298,9 @@
         ttPanelMode: 'fixed',
         repBoxEnabled: true,
         repBoxScope: 'latest',
-        repBoxPosition: 'top'
+        repBoxPosition: 'top',
+        // 漏填提醒（默认开启）：有表攒够了该填的楼层却没填时，⚡ 键轻轻呼吸。需要数据库 1.4.2 及以上。
+        overdueHint: true
     };
 
     const THEMES = [
@@ -1347,6 +1351,22 @@
                 .acu-action-btn { flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; background: var(--acu-btn-bg); border-radius: 8px; color: var(--acu-text-sub); cursor: pointer; border: 1px solid var(--acu-border); transition: all 0.2s; font-size: 10px; }
                 .acu-action-btn:hover { background: var(--acu-btn-hover); color: var(--acu-text-main); transform: scale(1.1); border-color: var(--acu-border); }
                 #acu-btn-save-global:hover { background: var(--acu-btn-active-bg); color: var(--acu-btn-active-text); }
+                /* 漏填提醒：⚡ 键用按钮自己的颜色轻轻呼吸。只动 transform / opacity，不引起重排 */
+                @keyframes acuOverdueScale { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+                @keyframes acuOverdueSheen { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+                #acu-btn-manual-update.acu-overdue-breath { position: relative; color: var(--acu-text-main); animation: acuOverdueScale 2.6s ease-in-out infinite; }
+                #acu-btn-manual-update.acu-overdue-breath::after {
+                    content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+                    border: 1px solid currentColor; background: transparent;
+                    background: color-mix(in srgb, currentColor 16%, transparent);
+                    animation: acuOverdueSheen 2.6s ease-in-out infinite;
+                }
+                .acu-nav-container.editing-order #acu-btn-manual-update.acu-overdue-breath { animation: none; }
+                .acu-nav-container.editing-order #acu-btn-manual-update.acu-overdue-breath::after { display: none; }
+                @media (prefers-reduced-motion: reduce) {
+                    #acu-btn-manual-update.acu-overdue-breath { animation: none; }
+                    #acu-btn-manual-update.acu-overdue-breath::after { animation: none; opacity: 1; }
+                }
 
                 .acu-option-panel { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 8px; padding: 8px; background: var(--acu-bg-nav); border: 1px solid var(--acu-border); border-radius: 12px; margin-bottom: 8px; backdrop-filter: blur(5px); width: 100%; box-sizing: border-box; z-index: 20001; contain: layout style; transition: opacity 0.15s ease-out; opacity: 1; }
                 .acu-opt-btn { background: var(--acu-card-bg); border: 1px solid var(--acu-border); box-shadow: 0 2px 5px var(--acu-shadow); padding: 8px 15px; border-radius: 8px; cursor: pointer; color: var(--acu-text-main); font-size: var(--acu-opt-font-size); transition: all 0.2s; font-weight: 500; user-select: none; text-align: left; width: auto; flex: 1 1 var(--acu-opt-btn-w, calc((100% - 16px) / 3)); max-width: var(--acu-opt-btn-w, calc((100% - 16px) / 3)); box-sizing: border-box; overflow: hidden; white-space: pre-wrap; word-break: break-word; min-height: 38px; display: flex; align-items: center; }
@@ -2926,6 +2946,14 @@
                                         <button class="acu-step-btn plus" data-key="itemsPerPage" data-step="5" data-min="5" data-max="100"><i class="fa-solid fa-plus"></i></button>
                                     </div>
                                 </div>
+                            </div><div class="acu-control-row">
+                                <div class="acu-label-col"><span class="acu-label-main">漏填提醒</span><span class="acu-label-sub" style="font-weight:normal">有表攒够了楼层却没填时，⚡ 键会轻轻呼吸（需要数据库 1.4.2 及以上）</span></div>
+                                <div class="acu-input-col">
+                                    <label class="acu-switch">
+                                        <input type="checkbox" id="cfg-overdue-hint" ${config.overdueHint !== false ? 'checked' : ''}>
+                                        <span class="acu-slider-switch"></span>
+                                    </label>
+                                </div>
                             </div></div></div>${detectTTBounded() ? `<div class="acu-section-header" data-target="sec-tt-adapt"><div class="acu-section-title"><i class="fa-solid fa-tablet-screen-button"></i> TT 适配</div><i class="fa-solid fa-chevron-right acu-section-icon"></i></div><div class="acu-section-content" id="sec-tt-adapt"><div class="acu-settings-group"><div class="acu-control-row">
                                 <div class="acu-label-col"><span class="acu-label-main">面板位置</span><span class="acu-label-sub" style="font-weight:normal">固定在输入框上方 / 随聊天滚动（参照仪表盘）</span></div>
                                 <div class="acu-input-col">
@@ -3162,6 +3190,7 @@ ${allTableNames.map(tName => {
         });
         dialog.find('#cfg-auto-send').on('change', function() { saveConfig({ clickOptionToAutoSend: $(this).is(':checked') }); });
         dialog.find('#cfg-rep-enabled').on('change', function() { saveConfig({ repBoxEnabled: $(this).is(':checked') }); renderInterface(false); });
+        dialog.find('#cfg-overdue-hint').on('change', function() { saveConfig({ overdueHint: $(this).is(':checked') }); scheduleOverdueCheck(0); });
         dialog.find('#cfg-rep-scope').on('change', function() { saveConfig({ repBoxScope: $(this).val() }); renderInterface(false); });
         dialog.find('#cfg-rep-position').on('change', function() { saveConfig({ repBoxPosition: $(this).val() }); renderInterface(false); });
         dialog.find('#cfg-new').on('change', function() { 
@@ -3562,6 +3591,343 @@ ${allTableNames.map(tName => {
         } catch (_) { return null; }
     };
     const hostHasNoChatOpen = () => { try { return isNoChatOpen(getHostCtx()); } catch (_) { return false; } };
+
+    // ───────── 漏填提醒（V17.8.7）─────────
+    // 哪张表攒够了该填的楼层却没填，就让导航栏的 ⚡ 键轻轻呼吸，鼠标悬停能看到是哪几张表。
+    // 做法来自社区贡献的独立脚本「可视化DLC」，并入时把判定改成照数据库自己的口径算
+    // （数据库仓库 update-scheduler.ts / table-history.ts / message-handler.ts）：
+    //   · AI 楼 = 所有非用户楼，按出现顺序从 1 编号（开场白是第 1 楼）；
+    //   · 一张表「已填到第几楼」= 聊天里最靠后那条填表记录的楼号，再和导入基线取大；
+    //   · 待填楼 = 这之后的可填楼（旁白、工具调用楼不算）；去掉「跳过最新 N 层」后 >= 该表频率就是漏填。
+    // 只读聊天消息上的字段和数据库的只读接口，不写任何东西。
+    const OVERDUE_BREATH_CLASS = 'acu-overdue-breath';
+    const STORAGE_KEY_OVERDUE_SKIP = 'acu_overdue_global_skip';
+    const OVERDUE_EVENT_DELAY_MS = 1500;   // 楼层事件后等一下再算：给数据库留出把自动填表排进队列的时间
+    const OVERDUE_BUSY_RECHECK_MS = 4000;  // 数据库正在填表时，隔这么久再看一次
+    const isObjRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    const listHasKey = (list, key) => Array.isArray(list) && list.includes(key);
+    const eventTracksFill = (ev, key) => !!ev && (listHasKey(ev.filledSheetKeys, key) || listHasKey(ev.groupKeys, key));
+    const positiveFloor = (v) => (Number.isFinite(v) && v > 0 ? Number(v) : 0);
+    // 消息上的隔离容器可能是对象，也可能是 JSON 字符串（数据库两种都认）。字符串的解析结果按消息缓存，
+    // 字符串内容没变就不重新解析（一楼的存档可以有几百 KB）。
+    const isoContainerCache = new WeakMap();
+    const readIsoSlot = (msg, isoKey) => {
+        const raw = msg && msg.TavernDB_ACU_IsolatedData;
+        if (!raw) return null;
+        let box = null;
+        if (typeof raw === 'string') {
+            const hit = isoContainerCache.get(msg);
+            if (hit && hit.raw === raw) box = hit.box;
+            else {
+                try { box = JSON.parse(raw); } catch (_) { box = null; }
+                if (!isObjRecord(box)) box = null;
+                isoContainerCache.set(msg, { raw, box });
+            }
+        } else if (isObjRecord(raw)) box = raw;
+        const slot = box ? box[isoKey] : null;
+        return slot && typeof slot === 'object' ? slot : null;
+    };
+    const v2FrameOf = (slot) => {
+        const frame = slot && slot.storageFrame;
+        return isObjRecord(frame) && frame.version === 2 && Array.isArray(frame.logEntries) ? frame : null;
+    };
+    // 一帧里的单表存档点：旧字段 perSheetCheckpoints + 新字段 sheetTimelineEvents。同一张表可以有好几条，
+    // 数据库只认排在最后的那条（storage-frame-v2-sheet-events.ts），排序规则照抄：先按 timeline.afterSeq，
+    // 再按 ordinal（旧字段的记录没有 ordinal，排前面），再按创建时间，最后按出现顺序。
+    // 不能图省事「全都看、取最大楼号」：靠后的楼上留着一条过期记录时，会把更早楼上的新记录挡住（对照测试实测）。
+    // 字段形状不对时数据库会抛错、这一轮不填表；这里同样抛出，由调用方当作「算不出来，不提醒」。
+    const sheetCheckpointBarrier = (frame, cp) => {
+        const barrier = cp.timeline.afterSeq;
+        if (!Number.isInteger(barrier) || barrier < 1 || !Number.isFinite(cp.createdAt)) return barrier;
+        const raw = frame.logEntries;
+        const entries = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : [];
+        const target = entries.find((e) => !!e && e.seq === barrier);
+        if (target && !(Number.isFinite(target.createdAt) && target.createdAt > cp.createdAt)) return barrier;
+        const preceding = entries.filter((e) => !!e && Number.isInteger(e.seq) && e.seq < barrier);
+        if (!preceding.length || preceding.some((e) => !Number.isFinite(e.createdAt))) return barrier;
+        const committed = preceding.filter((e) => e.createdAt <= cp.createdAt);
+        if (!committed.length) return barrier;
+        return Math.max(...committed.map((e) => e.seq));
+    };
+    const orderedSheetCheckpoints = (frame) => {
+        const records = [];
+        const legacy = frame.perSheetCheckpoints;
+        if (legacy !== undefined) {
+            if (!isObjRecord(legacy)) throw new Error('perSheetCheckpoints 不是按表索引的对象');
+            for (const recordKey of Object.keys(legacy)) records.push({ recordKey, checkpoint: legacy[recordKey], position: records.length });
+        }
+        const events = frame.sheetTimelineEvents;
+        if (events !== undefined) {
+            if (!Array.isArray(events)) throw new Error('sheetTimelineEvents 不是数组');
+            const ordinals = new Set();
+            for (const ev of events) {
+                if (!ev || !Number.isSafeInteger(ev.ordinal) || ev.ordinal < 0 || ordinals.has(ev.ordinal)) throw new Error('sheetTimelineEvents 的 ordinal 非法或重复');
+                ordinals.add(ev.ordinal);
+                records.push({ recordKey: ev.checkpoint ? ev.checkpoint.sheetKey : undefined, checkpoint: ev.checkpoint, ordinal: ev.ordinal, position: records.length });
+            }
+        }
+        if (records.length < 2) return records;
+        for (const r of records) {
+            const cp = r.checkpoint;
+            r.afterSeq = cp && cp.timeline ? (r.ordinal !== undefined ? cp.timeline.afterSeq : sheetCheckpointBarrier(frame, cp)) : undefined;
+            r.hasTimeline = !!(cp && cp.timeline);
+        }
+        return records.sort((left, right) => {
+            if (!left.hasTimeline || !right.hasTimeline) return left.hasTimeline ? 1 : right.hasTimeline ? -1 : left.position - right.position;
+            const barrier = left.afterSeq - right.afterSeq;
+            if (barrier) return barrier;
+            if (left.ordinal !== undefined || right.ordinal !== undefined) {
+                if (left.ordinal === undefined) return -1;
+                if (right.ordinal === undefined) return 1;
+                return left.ordinal - right.ordinal;
+            }
+            const time = left.checkpoint.createdAt - right.checkpoint.createdAt;
+            return Number.isFinite(time) && time !== 0 ? time : left.position - right.position;
+        });
+    };
+    const latestSheetCheckpoint = (ordered, key) => {
+        for (let i = ordered.length - 1; i >= 0; i--) {
+            const r = ordered[i];
+            if (r.recordKey === key || (r.checkpoint && r.checkpoint.sheetKey === key)) return r.checkpoint || null;
+        }
+        return null;
+    };
+    // 这一楼上记着「某张表填到了第几楼」吗？没有返回 0。msgFloor = 这一楼自己的 AI 楼号。
+    // ordered = 这一帧的 orderedSheetCheckpoints 结果（一楼算一次，各表共用）。
+    const trackedFillFloorInMessage = (msg, slot, ordered, key, isoKey, msgFloor) => {
+        const frame = v2FrameOf(slot);
+        if (frame) {
+            const cp = frame.checkpoint;
+            const scp = latestSheetCheckpoint(ordered, key);
+            let floor = Math.max(
+                positiveFloor(cp && cp.scheduleSummary && cp.scheduleSummary[key] && cp.scheduleSummary[key].lastFilledAiFloor),
+                positiveFloor(scp && scp.scheduleSummary && scp.scheduleSummary.lastFilledAiFloor));
+            if (cp && eventTracksFill(cp.event, key)) floor = Math.max(floor, msgFloor);
+            if (scp && eventTracksFill(scp.event, key)) floor = Math.max(floor, msgFloor);
+            for (const entry of frame.logEntries) {
+                if (!eventTracksFill(entry, key)) continue;
+                // 补填别的楼时，记录会带上它实际填到的楼号
+                const own = Number(entry.aiFloor);
+                floor = Math.max(floor, Number.isFinite(own) && own > 0 ? own : msgFloor);
+            }
+            if (floor > 0) return floor;
+        }
+        if (slot && (listHasKey(slot.updateGroupKeys, key) || listHasKey(slot.modifiedKeys, key))) return msgFloor;
+        // 更早版本数据库直接挂在消息上的字段：只认属于当前隔离槽的消息
+        const identity = msg.TavernDB_ACU_Identity;
+        if (isoKey !== '' ? identity !== isoKey : !!identity) return 0;
+        return listHasKey(msg.TavernDB_ACU_UpdateGroupKeys, key) || listHasKey(msg.TavernDB_ACU_ModifiedKeys, key) ? msgFloor : 0;
+    };
+    // 导入/恢复表格时，数据库把「导入的数据已经覆盖到第几楼」记成基线，这之前的楼不用再填
+    const importBaselineFloorInMessage = (frame, ordered, key, msgFloor) => {
+        if (!key.startsWith('sheet_')) return 0;
+        const valid = (v) => (typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= msgFloor ? v : 0);
+        const cp = frame.checkpoint;
+        const scp = latestSheetCheckpoint(ordered, key);
+        const floor = Math.max(
+            valid(cp && cp.scheduleSummary && cp.scheduleSummary[key] && cp.scheduleSummary[key].lastImportBaselineAiFloor),
+            valid(scp && scp.scheduleSummary && scp.scheduleSummary.lastImportBaselineAiFloor));
+        const legacyRestore = !!cp && cp.kind === 'full' && cp.reason === 'import' && !!(cp.data && cp.data[key])
+            && frame.logEntries.some((e) => e && e.source === 'import' && Array.isArray(e.operations)
+                && e.operations.some((op) => op && op.kind === 'data_replace' && op.reason === 'checkpoint_fallback' && !!(op.data && op.data[key])));
+        return Math.max(floor, legacyRestore ? msgFloor : 0);
+    };
+    // 旁白楼、工具调用楼不是可填楼（数据库 1.3.7 起的口径）
+    const isNonFillAiFloor = (m) => !m || typeof m !== 'object'
+        || !!(m.extra && m.extra.type === 'narrator')
+        || (m.is_system === true && !!m.extra && Array.isArray(m.extra.tool_invocations));
+    // 一趟正向扫描数 AI 楼并收集导入基线，一趟逆向扫描找每张表最靠后的填表记录（都找到就提前停）
+    const resolveFillFrontier = (chat, sheetKeys, isoKey) => {
+        const aiIndices = [];
+        const floorAt = new Array(chat.length).fill(0);
+        const tracked = {};
+        const baseline = {};
+        for (const k of sheetKeys) { tracked[k] = 0; baseline[k] = 0; }
+        for (let i = 0; i < chat.length; i++) {
+            const m = chat[i];
+            if (m && !m.is_user) {
+                aiIndices.push(i);
+                const frame = v2FrameOf(readIsoSlot(m, isoKey));
+                if (frame) {
+                    const ordered = orderedSheetCheckpoints(frame);
+                    for (const k of sheetKeys) baseline[k] = Math.max(baseline[k], importBaselineFloorInMessage(frame, ordered, k, aiIndices.length));
+                }
+            }
+            floorAt[i] = aiIndices.length;
+        }
+        const unresolved = new Set(sheetKeys);
+        for (let i = chat.length - 1; i >= 0 && unresolved.size > 0; i--) {
+            const m = chat[i];
+            if (!m || m.is_user) continue;
+            const slot = readIsoSlot(m, isoKey);
+            const frame = v2FrameOf(slot);
+            const ordered = frame ? orderedSheetCheckpoints(frame) : [];
+            for (const k of [...unresolved]) {
+                const floor = trackedFillFloorInMessage(m, slot, ordered, k, isoKey, floorAt[i]);
+                if (floor > 0) { tracked[k] = floor; unresolved.delete(k); }
+            }
+        }
+        return { aiIndices, tracked, baseline };
+    };
+    // 返回 { overdue: [{key,name,freq,pending}], sheets: {key: {tracked,pending,followsGlobalSkip}} }。
+    // 开场白（聊天第 0 条）不计入待填楼：数据库不会为开场白单独安排填表，只有开场白的新聊天不该亮。
+    const computeOverdueSheets = (chat, tableData, isoKey, globalFreq, globalSkip) => {
+        const result = { overdue: [], sheets: {} };
+        if (!Array.isArray(chat) || !chat.length || !isObjRecord(tableData)) return result;
+        const sheets = [];
+        for (const key of Object.keys(tableData)) {
+            const sheet = tableData[key];
+            if (!key.startsWith('sheet_') || !isObjRecord(sheet)) continue;
+            const uc = isObjRecord(sheet.updateConfig) ? sheet.updateConfig : {};
+            // -1（或没填）= 跟随全局；0 = 这张表不参与自动填表
+            const rawFreq = Number.isFinite(uc.updateFrequency) ? uc.updateFrequency : -1;
+            const rawSkip = Number.isFinite(uc.skipFloors) ? uc.skipFloors : -1;
+            const freq = rawFreq === -1 ? globalFreq : rawFreq;
+            if (!(freq > 0)) continue;
+            sheets.push({
+                key, name: sheet.name || key, freq,
+                followsGlobalSkip: rawSkip === -1,
+                skip: Math.max(0, rawSkip === -1 ? globalSkip : rawSkip),
+            });
+        }
+        if (!sheets.length) return result;
+        const { aiIndices, tracked, baseline } = resolveFillFrontier(chat, sheets.map((s) => s.key), isoKey);
+        for (const s of sheets) {
+            const done = Math.max(tracked[s.key], baseline[s.key]);
+            let pending = 0;
+            for (let ord = Math.max(0, Math.trunc(done) || 0); ord < aiIndices.length; ord++) {
+                const idx = aiIndices[ord];
+                if (idx !== 0 && !isNonFillAiFloor(chat[idx])) pending++;
+            }
+            result.sheets[s.key] = { tracked: tracked[s.key], pending, followsGlobalSkip: s.followsGlobalSkip };
+            if (pending - s.skip >= s.freq) result.overdue.push({ key: s.key, name: s.name, freq: s.freq, pending });
+        }
+        return result;
+    };
+
+    // 「跳过最新 N 层」是数据库的全局设置，但它的只读接口（getUpdateConfigParams）没把这个数给出来。
+    // 不知道 N 的话，开着「跳过最新一层」的人每来一条回复 ⚡ 都会亮。这里从填表结果里认：
+    // 一张跟随全局的表刚被填过之后，它后面还剩几层没填，N 就是几。认到的数存下来，刷新页面后接着用。
+    // 提高要连续两次看到同一个数才算（填表中途失败只会偶然多剩几层），降低立刻生效。
+    // 数据库以后要是在 getUpdateConfigParams 里给出 skipUpdateFloors，就直接用它的，不再自己认。
+    let overdueLearnedSkip = null;      // null = 还没从存储里读
+    let overdueSkipCandidate = null;
+    let overdueSeen = { chatId: null, tracked: {} };
+    const getLearnedGlobalSkip = () => {
+        if (overdueLearnedSkip === null) {
+            let v = 0;
+            try { v = parseInt(localStorage.getItem(STORAGE_KEY_OVERDUE_SKIP), 10); } catch (_) {}
+            overdueLearnedSkip = Number.isInteger(v) && v > 0 ? v : 0;
+        }
+        return overdueLearnedSkip;
+    };
+    const setLearnedGlobalSkip = (n) => {
+        overdueLearnedSkip = n;
+        try { localStorage.setItem(STORAGE_KEY_OVERDUE_SKIP, String(n)); } catch (_) {}
+    };
+    // 对比上一次看到的各表填表前沿；有跟随全局的表往前推进了，就返回它们剩下的待填层数里最小的那个
+    const observeGlobalSkip = (chatId, sheets) => {
+        const prev = overdueSeen.chatId === chatId ? overdueSeen.tracked : null;
+        const now = {};
+        let seen = null;
+        for (const key of Object.keys(sheets)) {
+            const s = sheets[key];
+            now[key] = s.tracked;
+            if (prev && s.followsGlobalSkip && Object.prototype.hasOwnProperty.call(prev, key) && s.tracked > prev[key]) {
+                seen = seen === null ? s.pending : Math.min(seen, s.pending);
+            }
+        }
+        overdueSeen = { chatId, tracked: now };
+        return seen;
+    };
+    const applySkipObservation = (seen) => {
+        const current = getLearnedGlobalSkip();
+        if (seen <= current) {
+            overdueSkipCandidate = null;
+            if (seen !== current) setLearnedGlobalSkip(seen);
+            return seen !== current;
+        }
+        if (overdueSkipCandidate === seen) {
+            overdueSkipCandidate = null;
+            setLearnedGlobalSkip(seen);
+            return true;
+        }
+        overdueSkipCandidate = seen;
+        return false;
+    };
+
+    let overdueList = [];
+    let overdueTimer = null;
+    // status：off = 开关关着；unsupported = 数据库太旧（没有 isTableFillInProgress / getTableHistoryContext，
+    // 1.4.2 起才都有）；busy = 正在填表，稍后再看；ok = 算出来了
+    const evaluateOverdue = () => {
+        const none = (status) => ({ status, list: [] });
+        if (getConfig().overdueHint === false) return none('off');
+        const api = getCore().getDB();
+        if (!api || typeof api.exportTableAsJson !== 'function'
+            || typeof api.isTableFillInProgress !== 'function'
+            || typeof api.getTableHistoryContext !== 'function') return none('unsupported');
+        // 前端自己知道的「正在写」：批量删、填表稳定轮询、⚡ 追平轮询
+        if (bulkOpActive || fillPollTimer || catchupTimer) return none('busy');
+        let filling = true;
+        try { filling = !!api.isTableFillInProgress(); } catch (_) {}
+        if (filling) return none('busy');
+        const chat = getHostChat();
+        if (!Array.isArray(chat) || !chat.length) return none('ok');
+        let ctx = null;
+        try { ctx = api.getTableHistoryContext(); } catch (_) {}
+        if (!ctx || typeof ctx.isolationKey !== 'string') return none('ok');
+        // 普通模式下 exportTableAsJson 每次给的是同一个内存对象；数据库的「零层」模式每次给一份副本，
+        // 那时填表进度也不记在聊天楼层上，这里算不出来，不提醒。
+        let data = null;
+        let again = null;
+        try { data = api.exportTableAsJson(); again = api.exportTableAsJson(); } catch (_) {}
+        if (!isObjRecord(data) || data !== again) return none('ok');
+        let cfg = null;
+        try { cfg = typeof api.getUpdateConfigParams === 'function' ? api.getUpdateConfigParams() : null; } catch (_) {}
+        const globalFreq = Number(cfg && cfg.autoUpdateFrequency) || 1;
+        const exposedSkip = cfg && Number.isFinite(cfg.skipUpdateFloors) ? Math.max(0, Math.floor(cfg.skipUpdateFloors)) : null;
+        let res = computeOverdueSheets(chat, data, ctx.isolationKey, globalFreq, exposedSkip !== null ? exposedSkip : getLearnedGlobalSkip());
+        if (exposedSkip === null) {
+            const seen = observeGlobalSkip(ctx.chatId, res.sheets);
+            if (seen !== null && applySkipObservation(seen)) {
+                res = computeOverdueSheets(chat, data, ctx.isolationKey, globalFreq, getLearnedGlobalSkip());
+            }
+        }
+        return { status: 'ok', list: res.overdue };
+    };
+    // 把最近一次算出的结果画到 ⚡ 键上。导航栏每次重渲染都会重建按钮，所以渲染完也要调一次。
+    const applyOverdueHint = () => {
+        try {
+            const { $ } = getCore();
+            const $btn = $('#acu-btn-manual-update');
+            if (!$btn.length) return;
+            const on = overdueList.length > 0;
+            $btn.toggleClass(OVERDUE_BREATH_CLASS, on);
+            $btn.attr('title', on
+                ? `立即手动更新（有 ${overdueList.length} 张表漏填：${overdueList.map((o) => `${o.name} 攒了 ${o.pending} 层、每 ${o.freq} 层一填`).join('；')}）`
+                : '立即手动更新');
+        } catch (_) {}
+    };
+    const runOverdueCheck = () => {
+        overdueTimer = null;
+        let res = null;
+        try { res = evaluateOverdue(); } catch (e) { console.warn('[ACU-UI] 漏填提醒计算失败:', e); }
+        overdueList = res ? res.list : [];
+        applyOverdueHint();
+        if (res && res.status === 'busy') scheduleOverdueCheck(OVERDUE_BUSY_RECHECK_MS);
+    };
+    // 防抖：新的安排会顶掉还没跑的那一次
+    const scheduleOverdueCheck = (delayMs = OVERDUE_EVENT_DELAY_MS) => {
+        if (overdueTimer) clearTimeout(overdueTimer);
+        overdueTimer = setTimeout(runOverdueCheck, delayMs);
+    };
+    // 先把呼吸停掉、过一会儿再重新算（点了 ⚡、切了聊天时用）
+    const resetOverdueHint = (delayMs) => {
+        overdueList = [];
+        applyOverdueHint();
+        scheduleOverdueCheck(delayMs);
+    };
 
     const getReplacedInfoForMesid = (mesid, chat) => {
         if (!Array.isArray(chat) || !chat.length) return null;
@@ -5948,9 +6314,13 @@ const checkRowChanged = (realIdx, row) => {
                 window.toastr.error('无法调用表格编辑器接口');
             }
         });
+        // 导航栏刚重建：把漏填提醒重新画到新的 ⚡ 键上
+        applyOverdueHint();
         $('#acu-btn-manual-update').off('click').on('click', async function(e) {
             e.preventDefault(); e.stopPropagation();
             if (isEditingOrder) return;
+            // 点了就先停掉呼吸；过几秒重新算（没追平、或在确认框里点了取消，会再亮起来）
+            resetOverdueHint(3000);
             const core = getCore();
             const w = window.parent || window;
             const doc = w.document || document;
@@ -7093,10 +7463,13 @@ const checkRowChanged = (realIdx, row) => {
                              // 否则填表期 DB 原地更新会使高亮基线漂移
                              try { const c = api.exportTableAsJson(); if (c) { saveSnapshot(cloneTableData(c)); fillStartedSinceUpdate = true; } } catch (_) {}
                              startFillPoll();
+                             // 开始填表了：漏填提醒先停，填完（或没填上）再重新算
+                             resetOverdueHint(OVERDUE_BUSY_RECHECK_MS);
                          });
                      }
                  }
                  isInitialized = true;
+                 scheduleOverdueCheck(2500);
                  // 修复串表：cachedTableData 是前端侧的深拷贝缓存，DB 内部 currentJsonTableData_ACU
                  // 在切换聊天时会被替换为新聊天的数据，但前端缓存不会自动失效；renderInterface(false)
                  // 走缓存路径，会把旧聊天的表显示到新聊天里。
@@ -7143,6 +7516,8 @@ const checkRowChanged = (realIdx, row) => {
                                  optionsOwnerFloorKey = null;
                                  optionsSendSuppressedKey = null;
                                  hostGenerating = false;
+                                 // 漏填提醒是上一个聊天的：先停掉，等新聊天的表读进来再算
+                                 resetOverdueHint(OVERDUE_EVENT_DELAY_MS);
                                  if (!isEditingOrder) renderInterface(true);
                              });
                          }
@@ -7186,11 +7561,16 @@ const checkRowChanged = (realIdx, row) => {
                              hostGenerating = false;
                              optionsSendSuppressedKey = null;
                              scheduleSync();
+                             scheduleOverdueCheck();
                          };
                          on('GENERATION_ENDED', onGenerationSettled);
                          on('GENERATION_STOPPED', onGenerationSettled);
+                         // 楼层多了/少了/换了，待填层数也跟着变：顺带重新算漏填提醒（用户楼不影响，MESSAGE_SENT 不算）
                          ['MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED']
-                             .forEach((name) => on(name, scheduleSync));
+                             .forEach((name) => on(name, () => {
+                                 scheduleSync();
+                                 if (name !== 'MESSAGE_SENT') scheduleOverdueCheck();
+                             }));
                      } catch (e) { console.warn('[ACU-UI] 订阅楼层事件失败，选项显隐只随表格刷新更新:', e); }
                  };
                  // TT 增量：若存在 __TAURITAVERN__.ready，待宿主就绪后再订阅，避免 importWithRetry 竞态漏接；ST 无该符号时短路走原路径

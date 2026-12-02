@@ -45,6 +45,7 @@ python tests/sabotage-matrix.py                            # 注入矩阵：验�
 | `cache-freshness` | 活引用隔离；同 key 整表原地替换必须检出；未变时复用缓存；`dataVersion` 语义；采样边界如实钉住 | **不桩** `sheetFingerprints`/`cloneTableDataPartial`，注入计数版 `structuredClone` |
 | `data-plumbing` | `processJsonData` 以**表名**为键、跳过表头行、**不改传入对象**（批量删会把 DB 活引用喂进来）；`lightFingerprint` 的轮询变更检测 | 函数直接吃**同一个对象实例**（不 JSON 序列化，否则 mutate 失效、身份断言测不到） |
 | `read-only-gates` | 只读时三条写库路径（impl / `insertRow` / 批量 `deleteRow`）一条都碰不到；批量删期间 `bulkOpActive` 挂起通知；批量删进行中状态被外部改动（行身份记录被清空 / 行被挪动 / 切聊天）时不按旧行号删错行（V17.8.6，E-3d）；查看交互完好；DB 通知仍注册得上 | Proxy 间谍 + 循环内状态观察点；批量删分支按「`deleteRow` 之前最后一次命中」锚定 |
+| `overdue-hint` | **漏填提醒**（V17.8.7）：待填楼 >= 该表频率才算漏填、开场白不计、频率 0 不参与；「已填到第几楼」的每种记录来源都认，只改数据没有填表标记的不算；同一张表多条单表存档点只认排在最后的；导入基线；旁白/工具楼不可填；表自己的频率与跳过层数优先于全局；开关关着 / 数据库太旧 / 正在填表 / 零层模式不算；全局「跳过最新 N 层」从填表结果里认（连续两次才提高、降低立刻生效、换聊天不串）；画到按钮上、忙时 4 秒后再看 | 真跑从 `OVERDUE_BREATH_CLASS` 到 `getReplacedInfoForMesid` 之前的整段源码；假计时器手动触发。与数据库实现是否一致不在这里证明，见下面「对照测试」 |
 | `config-persist` | 设置写入：正常写入清缓存；存储被高亮快照占满时腾出后重试；一直写不进时新设置留在内存、本次页面生效、只提示一次、返回 false；后续改动不丢前一次的设置 | 真跑 `getConfig`/`saveConfig` 源码，假 `localStorage` 按模式抛 Quota 错 |
 | `render-cells` | DB 的 `null` 不渲染成字面量；`0`/`false` 不被吞；`cellStr` 作用域完整；>50 阈值；表头下标与标题格跳过；`<` `"` `'` `&` 四类转义 | 两处渲染语句**分档**（表卡片 vs 快速查看契约不同）；异常被捕获，不崩套件 |
 | `save-pipeline` | 精确写被拒**绝不**降级全量 import；行下标 1-based；缺 `sheet_*` 键拒存；保存串行化且失败不吞后续 | 断言「间谍记录到的调用参数」而非源码字符串 |
@@ -53,7 +54,7 @@ python tests/sabotage-matrix.py                            # 注入矩阵：验�
 
 ## 注入矩阵（`sabotage-matrix.py`）
 
-**60 处真实缺陷注入，60 处全部被至少一个套件发现。** 这份矩阵是本仓测试有效性的唯一客观证据；
+**78 处真实缺陷注入，78 处全部被至少一个套件发现。** 这份矩阵是本仓测试有效性的唯一客观证据；
 改动测试或生产代码后请重跑，退出码非 0 表示「有注入无人发现」**或**「有注入锚点已失效」。
 
 <details>
@@ -188,6 +189,32 @@ python tests/sabotage-matrix.py                            # 注入矩阵：验�
 
 </details>
 
+<details>
+<summary>展开（第十一批：V17.8.7 漏填提醒）</summary>
+
+```
+✓ 只改了数据的记录也算填过（手改一格就盖住漏填）            → overdue-hint
+✓ 开场白也计入待填楼（新聊天一打开就亮）                    → overdue-hint
+✓ 旁白/工具楼也算可填楼                                    → overdue-hint
+✓ 不扣「跳过最新 N 层」                                    → overdue-hint
+✓ 频率 0 的表也提醒                                        → overdue-hint
+✓ 记录自带的楼号不看                                       → overdue-hint
+✓ 不看导入基线                                             → overdue-hint
+✓ 同一张表有多条单表存档点时取第一条                        → overdue-hint
+✓ 单表存档点不排序                                         → overdue-hint
+✓ 读别的隔离槽                                             → overdue-hint
+✓ 数据库正在填表时照样亮                                   → overdue-hint
+✓ 数据库没有忙碌接口也启用                                 → overdue-hint
+✓ 零层模式（每次读到副本）不停用                           → overdue-hint
+✓ 开关关着照样算                                           → overdue-hint
+✓ 「跳过 N 层」看到一次就提高                              → overdue-hint
+✓ 换聊天后拿上一个聊天的前沿来比                           → overdue-hint
+✓ 忙的时候不再回头看（填表失败后永远不亮）                  → overdue-hint
+✓ 结果不画到按钮上                                         → overdue-hint
+```
+
+</details>
+
 第二批的由来值得记住：**第一批 17 条全绿时，套件仍有 10 处真实盲区**，
 因为它们全在作者自己的心智模型里，而注入矩阵只会覆盖「已经想到的缺陷」。
 所以矩阵的通过率**不能外推**为测试有效性——它只证明「想到的那些确实测到了」。
@@ -221,6 +248,25 @@ python tests/sabotage-matrix.py                            # 注入矩阵：验�
 - **「绝不写活引用」目前只有注释约束**，没有可执行守卫。
   `data-plumbing` 的 P-4 已把「`processJsonData` 不改入参」与「rows 与活引用共享行数组」
   钉成断言，将来有人往 `verifyTables` 上写会先看到它失败——但那需要有人先跑测试。
+
+## 对照测试（`tools/overdue-differential.cjs`，手动跑）
+
+漏填提醒是照着数据库的 `table-history.ts` / `message-handler.ts` 重写的一份只读实现。
+单元套件证明的是「前端对这些输入的反应」，证明不了「和数据库算的一样」——第一版把
+「同一张表的多条单表存档点」简化成全都看、取最大楼号，单元测试全绿，是这份对照测试
+发现它会让靠后楼层上的过期记录挡住更早楼层上的真记录。
+
+脚本用 esbuild 把数据库的 `resolveTableHistoryStatesFromChat_ACU` 打包出来，和前端实现喂同样的
+随机聊天（V2 帧、各种存档点、旧字段、JSON 字符串容器、隔离槽、畸形字段），逐张表比较填表记录、
+导入基线、待填楼数，以及「数据库抛错时前端也抛错」。需要 esbuild 和 pinyin-pro，所以不进 `run-all`：
+
+```bash
+mkdir /tmp/acu-diff && cd /tmp/acu-diff && npm init -y && npm i esbuild pinyin-pro
+node tests/tools/overdue-differential.cjs <数据库仓库路径> /tmp/acu-diff [种子] [聊天数]
+```
+
+V17.8.7 对数据库 1.4.3 跑了多个种子共约 26 万组，全部一致。数据库改了填表历史的读法
+（`db-contract` 的 D-9 变红）之后，改完前端要重跑这个。
 
 ## 数据库更新后
 
