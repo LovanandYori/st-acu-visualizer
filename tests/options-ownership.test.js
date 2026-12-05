@@ -14,6 +14,10 @@
 //   O-5 拿不到聊天数据时保持旧行为（显示）
 //   O-6 syncOptionsVisibility：该藏立刻拿掉、该显才重渲染（编辑中/目标楼未挂载时不打扰）
 //   O-7 renderInterface 真的走这套规则（源码顺序检查：renderInterface 体量太大无法整体进 vm，如实标注）
+//   O-9 点了发送酒馆却没去生成（斜杠命令 / 没连上 API：有「开始生成」没有「生成结束」）→ 约 4 秒后把选项放回来；
+//       真在生成、数据库在做发送前任务、认不出酒馆状态时都不放（V17.8.8）
+//   O-10 该显示选项却没有任何按钮（选项表为空）→ 楼层事件不再反复整体重绘（V17.8.8）
+//   O-11 哪些表算选项表：导航栏和仪表盘卡槽的「绑定表格」共用同一个判断（V17.8.8：卡槽里以前能选到选项表）
 'use strict';
 
 const { section, ok, eq, report } = require('./helpers/harness');
@@ -28,6 +32,8 @@ const decl = {
   show: sliceConstFn(src, 'const shouldShowOptions = () => {', 'shouldShowOptions'),
   sync: sliceConstFn(src, 'const syncOptionsVisibility = () => {', 'syncOptionsVisibility'),
   suppress: sliceConstFn(src, 'const suppressOptionsForSend = () => {', 'suppressOptionsForSend'),
+  hostShows: sliceConstFn(src, 'const hostShowsGenerating = () => {', 'hostShowsGenerating'),
+  watch: sliceConstFn(src, 'const armSendWatch = () => {', 'armSendWatch'),
   floorEvents: sliceConstFn(src, 'const trySubscribeFloorEvents = () => {', 'trySubscribeFloorEvents'),
 };
 
@@ -40,6 +46,14 @@ const fwd = (name) => `const ${name} = (...a) => __deps.${name}(...a);`;
 function makeWorld({ chat = [], noChat = false } = {}) {
   const handlers = {};
   const timers = [];
+  // 发送看门狗用的是秒级定时器：单独排队，由 w.tick() 一次走一格（混进上面的队列会在 emit 里被立刻跑完）
+  const slowTimers = [];
+  // 酒馆界面的「生成中」样子：stop=null 表示页面上没有停止按钮（认不出来）
+  const host = { stop: 'none', generating: false };
+  const fakeDoc = {
+    getElementById: (id) => (id === 'mes_stop' && host.stop !== null ? { __stop: true } : null),
+    body: { get dataset() { return host.generating ? { generating: 'true' } : {}; } },
+  };
   const evTypes = Object.fromEntries(['GENERATION_STARTED', 'GENERATION_ENDED', 'GENERATION_STOPPED',
     'MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED'].map(n => [n, n]));
   const dom = { optionsPresent: false, removed: 0, renders: 0, editing: false, targetMounted: true };
@@ -56,24 +70,28 @@ function makeWorld({ chat = [], noChat = false } = {}) {
     renderInterface: () => { dom.renders++; dom.optionsPresent = api.shouldShow(); },
     getHostEventBus: () => ({ evSrc: { on: (n, fn) => { handlers[n] = fn; } }, evTypes }),
     // 与浏览器一样异步：先排队，事件处理返回后再统一执行（同步执行会让「已排程」标记永远清不掉）
-    setTimeout: (cb) => { timers.push(cb); return timers.length; },
+    setTimeout: (cb, ms) => { if (ms >= 1000) { slowTimers.push(cb); return 1000 + slowTimers.length; } timers.push(cb); return timers.length; },
+    clearTimeout: () => { slowTimers.length = 0; },
   };
   const api = vm.runInNewContext(buildScope([
     fwd('getHostChat'), fwd('getCore'), fwd('inEditingContext'), fwd('getEmbeddedTargetBlock'),
-    fwd('renderInterface'), fwd('getHostEventBus'), fwd('setTimeout'),
+    fwd('renderInterface'), fwd('getHostEventBus'), fwd('setTimeout'), fwd('clearTimeout'),
     'const $ = (...a) => __deps.getCore().$(...a);',
     "let lastOptionDataCheck = '';", 'let optionsOwnerFloorKey = null;',
     'let hostGenerating = false;', 'let optionsSendSuppressedKey = null;',
+    'let sendWatchTimer = null;', 'let optionsNothingToShowKey = null;', 'const SEND_WATCH_MS = 2000;',
     // 悬浮球形态（V17.8.1）另有分支，这里测的是默认形态
     'const isFloatMode = () => false;',
     // 漏填提醒（V17.8.7）也挂在这些楼层事件上，它自己的行为由 overdue-hint 套件守
     'const scheduleOverdueCheck = () => {};',
-    decl.latestKey, decl.note, decl.show, decl.sync, decl.suppress, decl.floorEvents,
+    decl.latestKey, decl.note, decl.show, decl.sync, decl.hostShows, decl.watch, decl.suppress, decl.floorEvents,
   ], `{
     latestKey: getLatestFloorKey, note: noteOptionDataChange, shouldShow: shouldShowOptions,
     sync: syncOptionsVisibility, suppress: suppressOptionsForSend, subscribe: trySubscribeFloorEvents,
     state: () => ({ owner: optionsOwnerFloorKey, generating: hostGenerating, suppressed: optionsSendSuppressedKey }),
-  }`), { __deps: deps, Array, String, Number, Object, console });
+    setNothingKey: (v) => { optionsNothingToShowKey = v; }, nothingKeyNow: () => lastOptionDataCheck + '|' + getLatestFloorKey(),
+  }`), { __deps: deps, Array, String, Number, Object, console,
+         window: { document: fakeDoc }, document: fakeDoc, getComputedStyle: () => ({ display: host.stop }) });
   api.subscribe();
   // 一次渲染 = 记下选项数据 + 按规则决定挂不挂（与 renderInterface 中的调用顺序一致）
   const render = (optionStr) => { api.note(optionStr); dom.optionsPresent = api.shouldShow(); };
@@ -81,7 +99,9 @@ function makeWorld({ chat = [], noChat = false } = {}) {
     if (handlers[name]) handlers[name](...args);
     while (timers.length) timers.shift()();
   };
-  return { api, chat, dom, render, emit, visible: () => dom.optionsPresent };
+  // 看门狗走一格（2 秒）：跑掉当前排着的那一个，它自己可能再排下一个
+  const tick = () => { const cb = slowTimers.shift(); if (cb) cb(); while (timers.length) timers.shift()(); };
+  return { api, chat, dom, host, render, emit, tick, pendingTicks: () => slowTimers.length, visible: () => dom.optionsPresent };
 }
 
 let clock = 1000;
@@ -210,6 +230,118 @@ section('[O-6] syncOptionsVisibility：该藏立刻拿掉、该显才重渲染')
   ok(w.dom.renders === 1 && w.visible(), '该显示且缺 → 一次常规渲染挂回来');
   w.api.sync();
   ok(w.dom.renders === 1, '已显示 → 不重复渲染');
+}
+
+section('[O-9] 点了发送酒馆却没去生成：约 4 秒后把选项放回来');
+{
+  // 斜杠命令：有「开始生成」，没有用户楼、没有「生成结束」，停止按钮从头到尾没亮
+  let w = makeWorld({ chat: [user(), ai()] });
+  w.render('S1');
+  w.api.suppress();
+  w.emit('GENERATION_STARTED', 'normal', {}, false);
+  ok(!w.visible() && w.api.state().generating === true, '点发送 → 藏起，酒馆发了「开始生成」');
+  w.tick();
+  ok(!w.visible(), '2 秒时只看到一次「不在生成」→ 还不放（给酒馆留出亮停止按钮的时间）');
+  w.tick();
+  ok(w.visible() && w.api.state().suppressed === null, '4 秒时第二次看到「不在生成」、楼层也没变 → 选项放回来');
+  ok(w.api.state().generating === false, '同时把卡住的「生成中」标记复位');
+  eq(w.pendingTicks(), 0, '放回来之后看门狗停掉');
+
+  // 真在生成：停止按钮亮着（或 body 带 data-generating）→ 一直不放
+  w = makeWorld({ chat: [user(), ai()] });
+  w.render('S2');
+  w.api.suppress();
+  w.host.stop = 'flex';
+  w.tick(); w.tick(); w.tick();
+  ok(!w.visible() && w.pendingTicks() === 1, '停止按钮亮着（生成中 / 数据库在做发送前任务）→ 不放，继续看');
+  w.host.stop = 'none'; w.host.generating = true;
+  w.tick(); w.tick();
+  ok(!w.visible(), 'body 带 data-generating 也算生成中');
+  w.host.generating = false;
+  w.tick();
+  ok(!w.visible(), '刚不忙的第一次 → 重新从头数，不放');
+  w.tick();
+  ok(w.visible(), '连续两次不忙 → 放回来');
+
+  // 正常发送：用户楼入楼后看门狗自己退出
+  w = makeWorld({ chat: [user(), ai()] });
+  w.render('S3');
+  w.api.suppress();
+  w.chat.push(user()); w.emit('MESSAGE_SENT', 2);
+  w.tick();
+  ok(!w.visible() && w.pendingTicks() === 0, '用户楼入楼（最新楼变了）→ 看门狗退出，不再排下一次');
+
+  // 生成结束先到：事件已经解除了「先藏」，看门狗不重复处理
+  w = makeWorld({ chat: [user(), ai()] });
+  w.render('S4');
+  w.api.suppress();
+  w.emit('GENERATION_STOPPED');
+  const rendersAfterStop = w.dom.renders;
+  w.tick();
+  ok(w.dom.renders === rendersAfterStop && w.pendingTicks() === 0, '「生成结束/停止」已解除 → 看门狗退出，不多渲染');
+
+  // 认不出酒馆状态（页面上没有停止按钮）：保持旧行为，不放
+  w = makeWorld({ chat: [user(), ai()] });
+  w.render('S5');
+  w.api.suppress();
+  w.host.stop = null;
+  w.tick(); w.tick();
+  ok(!w.visible() && w.pendingTicks() === 0, '页面上找不到停止按钮 → 什么都不做（保持原行为）');
+
+  // 最新楼是用户楼时点发送：没有可放回的选项，不起看门狗
+  w = makeWorld({ chat: [user(), ai(), user()] });
+  w.api.suppress();
+  eq(w.pendingTicks(), 0, '最新楼不是 AI 楼 → 不起看门狗');
+
+  // 连点两次发送：只留一个看门狗
+  w = makeWorld({ chat: [user(), ai()] });
+  w.render('S6');
+  w.api.suppress(); w.api.suppress();
+  eq(w.pendingTicks(), 1, '连点两次发送 → 只有一个看门狗在排队');
+}
+
+section('[O-10] 没有可显示的选项时，楼层事件不反复整体重绘');
+{
+  const w = makeWorld({ chat: [user(), ai()] });
+  w.api.note('EMPTY-OPTIONS-TABLE');           // 选项表存在但没有任何选项：归属认领了，却画不出按钮
+  w.api.setNothingKey(w.api.nothingKeyNow());  // renderInterface 在这种情况下记下的标记
+  w.api.sync(); w.api.sync();
+  eq(w.dom.renders, 0, '选项数据和最新楼层都没变 → 不重绘');
+  w.api.note('NEW-OPTIONS');
+  w.api.sync();
+  eq(w.dom.renders, 1, '选项数据变了 → 照常重绘一次');
+  w.dom.optionsPresent = false;
+  w.api.setNothingKey(w.api.nothingKeyNow());
+  w.chat.push(user()); w.chat.push(ai());
+  w.api.note('NEW-OPTIONS-2');
+  w.api.sync();
+  eq(w.dom.renders, 2, '最新楼层变了 → 照常重绘');
+  const r0 = src.indexOf('const renderInterface = (forceRefresh = false) => {');
+  const body = src.slice(r0, src.indexOf('insertHtmlToPage(html);', r0));
+  ok(/optionsNothingToShowKey = \(!optionBtnContent && shouldShowOptions\(\)\) \? `\$\{lastOptionDataCheck\}\|\$\{getLatestFloorKey\(\)\}` : null;/.test(body),
+    'renderInterface 每次渲染都重新记这个标记（画出了按钮就清掉）');
+}
+
+section('[O-11] 哪些表算选项表');
+{
+  const isOpt = vm.runInNewContext(buildScope([sliceConstFn(src, 'const isOptionSheetEntry = (name, sheet) => {', 'isOptionSheetEntry')], 'isOptionSheetEntry'),
+    { Array, String });
+  ok(isOpt('行动选项', { key: 'sheet_x', headers: ['row_id', '甲'] }), '表名含「选项」→ 是');
+  ok(isOpt('随便', { key: 'sheet_OptionsNew', headers: ['row_id', '甲'] }), '默认选项表的 key（sheet_OptionsNew）→ 是');
+  ok(isOpt('下一步', { key: 'sheet_y', headers: ['row_id', '选项一', '选项二', ' 选项三'] }), '除 row_id 外的列名都以「选项」开头 → 是');
+  ok(!isOpt('任务表', { key: 'sheet_t', headers: ['row_id', '任务', '可选项'] }), '只是某一列带「选项」字样 → 不是');
+  ok(!isOpt('背包', { key: 'sheet_b', headers: ['row_id', '物品', '数量'] }), '普通表 → 不是');
+  ok(!isOpt('空表头', { key: 'sheet_e', headers: ['row_id'] }), '只有 row_id 一列 → 不是');
+  ok(!isOpt('没有表头', { key: 'sheet_n' }), '没有表头信息 → 不是');
+  ok(!isOpt(123, { key: 'sheet_n', headers: ['row_id', '甲'] }), '表名是数字也不抛错');
+  // 接线（源码检查，非行为测试）：两处用的是同一个函数
+  const r0 = src.indexOf('const renderInterface = (forceRefresh = false) => {');
+  const navBody = src.slice(r0, src.indexOf('insertHtmlToPage(html);', r0));
+  ok(/if \(isOptionSheetEntry\(k, sheet\)\) \{/.test(navBody), '导航栏分表时用它把选项表分出去');
+  const s0 = src.indexOf('const showDashSlotSettings = (slotId) => {');
+  const slotBody = src.slice(s0, src.indexOf('<select id="slot-table"', s0));
+  ok(/const tableNames = Object\.keys\(processedTables\)\.filter\(n => !isOptionSheetEntry\(n, processedTables\[n\]\)\);/.test(slotBody),
+    '仪表盘卡槽的「绑定表格」列表里去掉选项表（浏览器场景 T25 守实际行为）');
 }
 
 section('[O-7] renderInterface 接线（源码顺序检查，非行为测试）');

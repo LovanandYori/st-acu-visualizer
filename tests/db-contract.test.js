@@ -15,7 +15,7 @@
 //       （前端整行编辑的保留名列守卫就是为此存在）
 //   D-7 精确写返回 true/false；通知回调的 meta.persisted 形状
 //   D-8 撞名（同名双表）必须 fail-loud，不得静默写错表
-//   D-9 漏填提醒（V17.8.7）照抄的数据库口径：哪些记录算「填过」、哪些楼可填、什么时候触发自动填表，
+//   D-9 漏填提醒（V17.8.7）照抄的数据库口径：哪些记录算「填过」、哪些楼可填、什么时候触发自动填表、回复太短时跳过哪些批（V17.8.8），
 //       以及 isTableFillInProgress / getTableHistoryContext 的形状。库里没有 isTableFillInProgress
 //       （1.4.2 之前）时前端不启用提醒，这一节只留一条说明
 //
@@ -253,6 +253,15 @@ if (DB_PATHS.length === 0) {
         ok(!!trigger, '触发条件：频率 > 0 且（待填楼 - 跳过）>= 频率', trigger || ''); note(trigger);
         const greeting = where(/messageType === 'first_message'\)\s*\{\s*logAutoFillSkip_ACU\('initial_chat_message'/m);
         ok(!!greeting, '开场白不安排自动填表（前端因此不把开场白计入待填楼）', greeting || ''); note(greeting);
+        // V17.8.8：回复太短的批数据库自己会跳过，前端照这条不算漏填（index.js 的 hasFillableBatch）
+        const shortSkip = where(/const lastAiMessageContent = lastAiMessageInBatch\?\.mes \|\| lastAiMessageInBatch\?\.message \|\| '';\s*const lastAiMessageLength = lastAiMessageContent\.length;\s*const minReplyLength = settings_ACU\.autoUpdateTokenThreshold \|\| 0;\s*if \(isAutoUpdateMode && lastAiMessageLength < minReplyLength\) \{\s*logAutoFillSkip_ACU\('reply_below_threshold'/m);
+        ok(!!shortSkip, '自动填表跳过「最后一楼正文长度 < autoUpdateTokenThreshold」的批（按 mes/message 的字符数）', shortSkip || ''); note(shortSkip);
+        const batching = where(/const batchSize = Math\.max\(1, Number\(group\.batchSize\) \|\| Number\(settings_ACU\.updateBatchSize\) \|\| 2\);\s*const groupBatches: number\[\]\[\] = \[\];\s*for \(let i = 0; i < group\.indices\.length; i \+= batchSize\) \{\s*groupBatches\.push\(group\.indices\.slice\(i, i \+ batchSize\)\);/m);
+        ok(!!batching, '待填楼按「每批几楼」顺序切批，看的是每批最后一楼', batching || ''); note(batching);
+        const planBatch = where(/batchSize: \(rawBatch === -1\) \? \(settings\.updateBatchSize \|\| 3\) : \(\(rawBatch > 0\) \? rawBatch : \(settings\.updateBatchSize \|\| 3\)\)/m);
+        ok(!!planBatch, '每批几楼：表上填了正数用表的，否则用全局的（缺省 3）', planBatch || ''); note(planBatch);
+        const thresholdExposed = where(/getUpdateConfigParams\s*:\s*function[\s\S]{0,400}?updateBatchSize: settings_ACU\.updateBatchSize[\s\S]{0,120}?autoUpdateTokenThreshold: settings_ACU\.autoUpdateTokenThreshold/m);
+        ok(!!thresholdExposed, 'getUpdateConfigParams 给出 updateBatchSize 和 autoUpdateTokenThreshold（前端靠它们判断「回复太短」）', thresholdExposed || ''); note(thresholdExposed);
         const skipExposed = where(/getUpdateConfigParams\s*:\s*function[\s\S]{0,400}?skipUpdateFloors/m);
         note(skipExposed
           ? '该库的 getUpdateConfigParams 已给出 skipUpdateFloors：前端会直接用它，不再自己从填表结果里认'

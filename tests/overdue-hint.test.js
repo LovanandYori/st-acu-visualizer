@@ -11,6 +11,9 @@
 //   H-7 全局「跳过最新 N 层」读不到时从填表结果里认：连续两次才提高、降低立刻生效、存下来、
 //       换聊天不拿上一个聊天的前沿比；数据库给了这个数就直接用
 //   H-8 画到按钮上：加/去呼吸类、悬停文字；正在填表时 4 秒后再看；点 ⚡ / 切聊天先停再算
+//   H-9 回复太短（V17.8.8）：数据库自动填表会跳过「最后一楼不到最小回复长度」的批（默认 500 字符）。
+//       数据库现在去填也什么都不填的表不算漏填；切批照数据库的切法（含开场白占位、去掉跳过的层）；
+//       太短的楼没填上时不拿来认「跳过最新 N 层」
 //
 // 跑的是真实源码（从 OVERDUE_BREATH_CLASS 到 getReplacedInfoForMesid 之前的整段）。
 'use strict';
@@ -270,6 +273,93 @@ section('[H-6] 什么时候不算');
   eq(st(makeEnv({ api: makeApi({ exportTableAsJson: () => ({ sheet_a: sheet('甲') }) }), chat: overdueChat() })), 'ok:0', '每次读到的都是新副本（零层模式）→ 不提醒');
   eq(st(makeEnv({ api: makeApi({ getUpdateConfigParams: () => ({ autoUpdateFrequency: 2 }) }), chat: overdueChat() })), 'ok:0', '全局频率取自 getUpdateConfigParams');
   eq(st(makeEnv({ api: makeApi({ getUpdateConfigParams: () => { throw new Error('x'); } }), chat: overdueChat() })), 'ok:1', '读不到全局频率 → 按 1');
+}
+
+// ── H-9 ────────────────────────────────────────────────────────────────
+section('[H-9] 回复太短的楼：数据库自己会跳过，不算漏填');
+{
+  const { api } = makeEnv();
+  const long = (extra = {}) => ai({ mes: 'x'.repeat(600), ...extra });
+  const short = (extra = {}) => ai({ mes: 'x'.repeat(120), ...extra });
+  const longFilled = (keys) => ({ ...filled(keys), mes: 'x'.repeat(600) });
+  const T = { sheet_a: sheet('甲') };
+  const base = () => [long(), user(), longFilled(['sheet_a']), user()];
+  // compute(chat, tables, 隔离槽, 全局频率, 全局跳过, 全局每批几楼, 最小回复长度)
+  const run = (chat, tables = T, freq = 1, skip = 0, batch = 3, min = 500) => api.compute(chat, tables, '', freq, skip, batch, min);
+
+  eq(names(run(base().concat([short()]))), [], '最新一条回复只有 120 字、门槛 500 → 数据库会跳过这一批 → 不亮（旧版每条短回复都亮）');
+  ok(run(base().concat([short()])).sheets.sheet_a.deferredShort === true, '并标明是「因为太短被数据库推后」');
+  eq(names(run(base().concat([long()]))), ['甲:1/1'], '同样的位置换成 600 字的回复 → 照常算漏填');
+  eq(names(run(base().concat([short()]), T, 1, 0, 3, 0)), ['甲:1/1'], '门槛是 0（用户关掉了这条限制）→ 短回复也算');
+  eq(names(api.compute(base().concat([short()]), T, '', 1, 0)), ['甲:1/1'], '不传门槛（读不到设置）→ 等同旧行为');
+  eq(names(run(base().concat([ai({ mes: 'x'.repeat(500) })]))), ['甲:1/1'], '正好 500 字 → 不算短（数据库是「小于」才跳过）');
+  eq(names(run(base().concat([ai({ mes: undefined, message: 'y'.repeat(600) })]))), ['甲:1/1'], '正文在 message 字段上（数据库两处都读）');
+
+  // 一批看的是「这一批的最后一楼」
+  eq(names(run(base().concat([short(), user(), long()]))), ['甲:2/1'], '短 + 长 在同一批（每批 3 楼），最后一楼够长 → 数据库会一起填 → 算漏填');
+  eq(names(run(base().concat([long(), user(), short()]))), [], '长 + 短 在同一批，最后一楼太短 → 数据库整批跳过 → 不亮');
+  eq(names(run(base().concat([long(), user(), short()]), T, 1, 0, 1)), ['甲:2/1'], '每批 1 楼时：长的那楼自成一批 → 数据库会填 → 算漏填');
+  eq(names(run(base().concat([short(), user(), short(), user(), short(), user(), long()]))), ['甲:4/1'], '短短短|长（每批 3 楼）：第二批够长 → 算漏填');
+  eq(names(run(base().concat([long(), user(), long(), user(), short(), user(), short()]), T, 1, 0, 2)), ['甲:4/1'], '长长|短短（每批 2 楼）：第一批够长 → 算漏填');
+  eq(names(run(base().concat([long(), user(), short(), user(), long(), user(), short()]), T, 1, 0, 2)), [], '长短|长短（每批 2 楼）：两批的最后一楼都太短 → 不亮');
+
+  // 表自己的「每批几楼」优先；填了 0 / -1 / 不是数字 → 用全局的；全局也没有 → 按 3
+  const two = base().concat([long(), user(), short()]);
+  eq(names(run(two, { sheet_a: sheet('甲', { batchSize: 1 }) }, 1, 0, 3)), ['甲:2/1'], '表上写每批 1 楼 → 用表的');
+  eq(names(run(two, { sheet_a: sheet('甲', { batchSize: 0 }) }, 1, 0, 1)), ['甲:2/1'], '表上写 0 → 用全局的（1）');
+  eq(names(run(two, { sheet_a: sheet('甲', { batchSize: -1 }) }, 1, 0, 0)), [], '表上 -1、全局读不到 → 按 3（长短同批，最后一楼短）');
+
+  // 切批前先去掉「跳过最新 N 层」：被跳过的那楼不参与
+  eq(names(run(base().concat([long(), user(), short()]), T, 1, 1, 3)), ['甲:2/1'], '跳过最新 1 层：短的那楼本来就不填，剩下的长楼够长 → 算漏填');
+  eq(names(run(base().concat([short(), user(), long()]), T, 1, 1, 3)), [], '跳过最新 1 层：只剩短的那楼要填 → 数据库跳过 → 不亮');
+
+  // 从没填过的聊天：开场白在数据库的待填楼里占一个位置（前端只是不把它计入层数）
+  eq(names(run([long(), user(), long(), user(), short()], T, 1, 0, 2)), ['甲:2/1'], '开场白+长 | 短（每批 2 楼）：第一批够长 → 算漏填');
+  eq(names(run([long(), user(), short(), user(), long()], T, 1, 0, 2)), ['甲:2/1'], '开场白+短 | 长：第二批够长 → 算漏填');
+  eq(names(run([long(), user(), short()], T, 1, 0, 2)), [], '开场白+短 同批，最后一楼短 → 不亮');
+
+  // 旁白楼不是可填楼，不参与切批
+  eq(names(run(base().concat([long(), ai({ extra: { type: 'narrator' }, mes: 's' })]), T, 1, 0, 3)), ['甲:1/1'], '末尾的旁白楼不占批里的位置');
+
+  // 多张表各算各的
+  const mixed = { sheet_a: sheet('甲'), sheet_b: sheet('乙', { batchSize: 1 }) };
+  const chatM = [long(), user(), longFilled(['sheet_a', 'sheet_b']), user(), long(), user(), short()];
+  eq(names(run(chatM, mixed, 1, 0, 3)), ['乙:2/1'], '甲每批 3 楼（长短同批 → 跳过），乙每批 1 楼（长的自成一批 → 会填）');
+}
+{
+  // evaluate 从 getUpdateConfigParams 读门槛和每批几楼
+  const long = () => ai({ mes: 'x'.repeat(600) });
+  const short = () => ai({ mes: 'x'.repeat(120) });
+  const chat = () => [long(), user(), { ...filled(['sheet_a']), mes: 'x'.repeat(600) }, user(), short()];
+  const st = (params) => { const r = makeEnv({ api: makeApi({ getUpdateConfigParams: () => params }), chat: chat() }).api.evaluate(); return `${r.status}:${r.list.length}`; };
+  eq(st({ autoUpdateFrequency: 1, updateBatchSize: 2, autoUpdateTokenThreshold: 500 }), 'ok:0', '数据库默认设置（门槛 500）+ 一条短回复 → 不亮');
+  eq(st({ autoUpdateFrequency: 1, updateBatchSize: 2, autoUpdateTokenThreshold: 0 }), 'ok:1', '门槛 0 → 亮');
+  eq(st({ autoUpdateFrequency: 1, updateBatchSize: 2, autoUpdateTokenThreshold: 100 }), 'ok:1', '门槛 100、回复 120 字 → 亮');
+  eq(st({ autoUpdateFrequency: 1 }), 'ok:1', '接口没给门槛 → 当作没有这条限制');
+  eq(st({ autoUpdateFrequency: 1, autoUpdateTokenThreshold: '500' }), 'ok:0', '门槛是数字字符串也认');
+}
+{
+  // 认「跳过最新 N 层」时，剩下的楼里有太短的不算数（它没填上是因为短，不是因为被跳过）
+  const long = () => ai({ mes: 'x'.repeat(600) });
+  const short = () => ai({ mes: 'x'.repeat(120) });
+  const F = () => ({ ...filled(['sheet_a']), mes: 'x'.repeat(600) });
+  const params = { autoUpdateFrequency: 1, updateBatchSize: 1, autoUpdateTokenThreshold: 500 };
+  const env = makeEnv({ api: makeApi({ getUpdateConfigParams: () => params }), chat: [long(), user(), F(), user(), long()] });
+  env.api.evaluate();
+  // 两次都是：长的那楼被填上、后面跟着一条太短没填的
+  env.state.chat.splice(4, 1, F(), user(), short());
+  env.api.evaluate();
+  env.state.chat.splice(6, 1, F(), user(), short());
+  env.api.evaluate();
+  eq(env.api.learned(), 0, '连续两次「填完还剩 1 层」，但剩的都是太短的楼 → 不认成「跳过最新 1 层」');
+  // 对照：剩下的是够长的楼，才是真被跳过
+  const env2 = makeEnv({ api: makeApi({ getUpdateConfigParams: () => params }), chat: [long(), user(), F(), user(), long()] });
+  env2.api.evaluate();
+  env2.state.chat.splice(4, 1, F(), user(), long());
+  env2.api.evaluate();
+  env2.state.chat.splice(6, 1, F(), user(), long());
+  env2.api.evaluate();
+  eq(env2.api.learned(), 1, '对照：剩的是够长的楼 → 照常认到 1');
 }
 
 // ── H-7 ────────────────────────────────────────────────────────────────

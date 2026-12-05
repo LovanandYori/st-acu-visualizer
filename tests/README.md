@@ -37,7 +37,7 @@ python tests/sabotage-matrix.py                            # 注入矩阵：验�
 |---|---|---|
 | `extract-self` | **抽取器自身**：花括号配平（正则字面量 / 模板串插值 / 注释里的括号）、未闭合块注释不死循环、锚点不唯一必须报错、`sliceDecl` 不吞下一条声明 | 抽取器是全套的地基：配平错一个括号就会抽错代码，而断言仍全绿 |
 | `tt-host-coupling` | **宿主契约**（TT 2.4.0；fault 入口与 2.3.0 逐字一致）：消息选择器必须是 `#chat` 直属子 `.mes`（同 `directMessages()` 的 `:scope > .mes`）；`detectTTBounded` 三条路径；bounded 下不得直挂 `#chat`（那是宿主唯一真实 fault 入口 `unknown direct child`）；不复用宿主选择器类名（`mes_text` / `mesIDDisplay`） | 假 DOM 证明 `:scope > .mes` 与后代选择器会分叉；`detectTTBounded` 真跑三条路径（含抛错 fail-safe） |
-| `options-ownership` | **行动选项归属**（V17.7.5 用户定的规则：当且仅当最新楼层是 AI 楼、且这一楼有自己的选项时才显示）：最新楼层身份（跳过隐藏/系统楼、用户楼为 null、含 swipe_id 与 send_date）；生成中的数据变化（DB 回退到上一楼）不认领；用户实报场景逐步回放；滑动/滑回/删楼重生成；quiet/dryRun 不算前台生成；停止生成撤销「发送时先藏」；拿不到 chat 时保持旧行为；**首页（没有打开的聊天）时宿主塞进 chat[] 的助手欢迎语不算楼层**（本 fork V17.8.4，移植自 Crino 上游 V17.7.7 的用户实报） | 真实的 `trySubscribeFloorEvents` 订阅到假事件总线，按宿主事件顺序回放；假计时器异步排队（同步执行会掩盖「已排程」标记清不掉）。O-7 是源码顺序检查（`renderInterface` 体量太大无法整体进 vm），如实标注 |
+| `options-ownership` | **行动选项归属**（V17.7.5 用户定的规则：当且仅当最新楼层是 AI 楼、且这一楼有自己的选项时才显示）：最新楼层身份（跳过隐藏/系统楼、用户楼为 null、含 swipe_id 与 send_date）；生成中的数据变化（DB 回退到上一楼）不认领；用户实报场景逐步回放；滑动/滑回/删楼重生成；quiet/dryRun 不算前台生成；停止生成撤销「发送时先藏」；拿不到 chat 时保持旧行为；**首页（没有打开的聊天）时宿主塞进 chat[] 的助手欢迎语不算楼层**（本 fork V17.8.4，移植自 Crino 上游 V17.7.7 的用户实报）；**点了发送酒馆却没去生成（斜杠命令 / 没连上 API）时约 4 秒后把选项放回来**，真在生成、数据库在做发送前任务、认不出酒馆状态时都不放；选项表为空时楼层事件不反复整体重绘；哪些表算选项表（导航栏与仪表盘卡槽共用）（V17.8.8） | 真实的 `trySubscribeFloorEvents` 订阅到假事件总线，按宿主事件顺序回放；假计时器异步排队（同步执行会掩盖「已排程」标记清不掉）。O-7 是源码顺序检查（`renderInterface` 体量太大无法整体进 vm），如实标注 |
 | `tt-virtualization` | **虚拟化下嵌入块的生命周期**（不 fault 之后面板还对不对）：只有 `.mes` 增删算楼层变动、spacer 重插不算；「最新 AI 楼」按 `chat[]` 认定、未挂载返回 null；楼层重建后补挂（缺块才重渲染、同目标只补一次、选项按归属规则判断要不要补）；补挂重渲染后不再拿旧 wrapper 归位；嵌入块插在同楼主面板之上；`closePanel` 虚拟化下不写回 scrollTop | 自带极简假 DOM + 假 jQuery，真跑 `handleChatMutation` 等真实源码；V-2 含「DOM 倒序法会挑中历史楼」对照组 |
 | `write-identity` | 身份闸门的**锚点/基准分工**（锚点=用户所见取缓存、基准=DB 现状取活引用）；row_id/表头不符→拒；空串表头参与比对；catch 必须 fail-closed；脏数据 fail-closed；活引用不可用时回退 | 活引用与缓存克隆是**两个不同对象**；含一个「锚点也读活引用则闸门恒过」的对照组，证明测试有区分力 |
 | `row-edit-two-phase` | 整行编辑先校验后落笔：空表头列、与 DB 提交选项同名的列一律拒提交并说明；提交键用原始表头；身份闸门基准取活引用 | 假 `dialog` 提供 `find('textarea').each`；live/cache 分离 |
@@ -45,7 +45,7 @@ python tests/sabotage-matrix.py                            # 注入矩阵：验�
 | `cache-freshness` | 活引用隔离；同 key 整表原地替换必须检出；未变时复用缓存；`dataVersion` 语义；采样边界如实钉住 | **不桩** `sheetFingerprints`/`cloneTableDataPartial`，注入计数版 `structuredClone` |
 | `data-plumbing` | `processJsonData` 以**表名**为键、跳过表头行、**不改传入对象**（批量删会把 DB 活引用喂进来）；`lightFingerprint` 的轮询变更检测 | 函数直接吃**同一个对象实例**（不 JSON 序列化，否则 mutate 失效、身份断言测不到） |
 | `read-only-gates` | 只读时三条写库路径（impl / `insertRow` / 批量 `deleteRow`）一条都碰不到；批量删期间 `bulkOpActive` 挂起通知；批量删进行中状态被外部改动（行身份记录被清空 / 行被挪动 / 切聊天）时不按旧行号删错行（V17.8.6，E-3d）；查看交互完好；DB 通知仍注册得上 | Proxy 间谍 + 循环内状态观察点；批量删分支按「`deleteRow` 之前最后一次命中」锚定 |
-| `overdue-hint` | **漏填提醒**（V17.8.7）：待填楼 >= 该表频率才算漏填、开场白不计、频率 0 不参与；「已填到第几楼」的每种记录来源都认，只改数据没有填表标记的不算；同一张表多条单表存档点只认排在最后的；导入基线；旁白/工具楼不可填；表自己的频率与跳过层数优先于全局；开关关着 / 数据库太旧 / 正在填表 / 酒馆正在生成 / 零层模式不算；全局「跳过最新 N 层」从填表结果里认（连续两次才提高、降低立刻生效、换聊天不串）；画到按钮和悬浮球主球上、忙时 4 秒后再看 | 真跑从 `OVERDUE_BREATH_CLASS` 到 `getReplacedInfoForMesid` 之前的整段源码；假计时器手动触发。与数据库实现是否一致不在这里证明，见下面「对照测试」 |
+| `overdue-hint` | **漏填提醒**（V17.8.7；V17.8.8 加「回复太短」：数据库会跳过最后一楼不到最小回复长度的批，数据库现在去填也什么都不填的表不算漏填，切批含开场白占位、先去掉跳过的层、表自己的每批几楼优先，太短没填的楼不拿来认「跳过最新 N 层」）：待填楼 >= 该表频率才算漏填、开场白不计、频率 0 不参与；「已填到第几楼」的每种记录来源都认，只改数据没有填表标记的不算；同一张表多条单表存档点只认排在最后的；导入基线；旁白/工具楼不可填；表自己的频率与跳过层数优先于全局；开关关着 / 数据库太旧 / 正在填表 / 酒馆正在生成 / 零层模式不算；全局「跳过最新 N 层」从填表结果里认（连续两次才提高、降低立刻生效、换聊天不串）；画到按钮和悬浮球主球上、忙时 4 秒后再看 | 真跑从 `OVERDUE_BREATH_CLASS` 到 `getReplacedInfoForMesid` 之前的整段源码；假计时器手动触发。与数据库实现是否一致不在这里证明，见下面「对照测试」 |
 | `config-persist` | 设置写入：正常写入清缓存；存储被高亮快照占满时腾出后重试；一直写不进时新设置留在内存、本次页面生效、只提示一次、返回 false；后续改动不丢前一次的设置 | 真跑 `getConfig`/`saveConfig` 源码，假 `localStorage` 按模式抛 Quota 错 |
 | `render-cells` | DB 的 `null` 不渲染成字面量；`0`/`false` 不被吞；`cellStr` 作用域完整；>50 阈值；表头下标与标题格跳过；`<` `"` `'` `&` 四类转义 | 两处渲染语句**分档**（表卡片 vs 快速查看契约不同）；异常被捕获，不崩套件 |
 | `save-pipeline` | 精确写被拒**绝不**降级全量 import；行下标 1-based；缺 `sheet_*` 键拒存；保存串行化且失败不吞后续 | 断言「间谍记录到的调用参数」而非源码字符串 |
@@ -54,7 +54,7 @@ python tests/sabotage-matrix.py                            # 注入矩阵：验�
 
 ## 注入矩阵（`sabotage-matrix.py`）
 
-**82 处真实缺陷注入，82 处全部被至少一个套件发现。** 这份矩阵是本仓测试有效性的唯一客观证据；
+**102 处真实缺陷注入，102 处全部被至少一个套件发现。** 这份矩阵是本仓测试有效性的唯一客观证据；
 改动测试或生产代码后请重跑，退出码非 0 表示「有注入无人发现」**或**「有注入锚点已失效」。
 
 <details>
@@ -219,6 +219,34 @@ python tests/sabotage-matrix.py                            # 注入矩阵：验�
 
 </details>
 
+<details>
+<summary>展开（第十二批：V17.8.8 回复太短不算漏填、发送后没生成把选项放回来、空选项表、卡槽不列选项表）</summary>
+
+```
+✓ 回复太短的楼照样算漏填（数据库默认门槛 500，每条短回复都亮）  → overdue-hint
+✓ 一批看的是第一楼的长度（数据库看最后一楼）                  → overdue-hint
+✓ 切批前没去掉「跳过最新 N 层」                              → overdue-hint
+✓ 切批时把开场白丢掉（数据库的待填楼里有它）                  → overdue-hint
+✓ 每批几楼不看表自己的设置                                  → overdue-hint
+✓ 全局每批几楼读不到时按 1（数据库按 3）                     → overdue-hint
+✓ 正好等于门槛的回复也当成太短                              → overdue-hint
+✓ 门槛只读 mes 不读 message                                → overdue-hint
+✓ 不从数据库读最小回复长度（等于没修）                       → overdue-hint
+✓ 太短没填的楼也拿来认「跳过最新 N 层」                      → overdue-hint
+✓ 点了发送不起看门狗（斜杠命令后选项一直藏着 = 修复前）       → options-ownership
+✓ 看到一次不忙就放（酒馆还没来得及亮停止按钮）               → options-ownership
+✓ 不管酒馆是不是在生成                                      → options-ownership
+✓ 认不出酒馆状态也放                                        → options-ownership
+✓ 用户楼入楼后还接着看                                      → options-ownership
+✓ body 上的 data-generating 不认                            → options-ownership
+✓ 空选项表：楼层事件照旧每次整体重绘                         → options-ownership
+✓ 空选项表：标记不随选项数据变化失效                         → options-ownership
+✓ 只是某列带「选项」字样的表也被当成选项表                   → options-ownership
+✓ 仪表盘卡槽：绑定表格里又列出选项表                         → options-ownership
+```
+
+</details>
+
 第二批的由来值得记住：**第一批 17 条全绿时，套件仍有 10 处真实盲区**，
 因为它们全在作者自己的心智模型里，而注入矩阵只会覆盖「已经想到的缺陷」。
 所以矩阵的通过率**不能外推**为测试有效性——它只证明「想到的那些确实测到了」。
@@ -269,8 +297,20 @@ mkdir /tmp/acu-diff && cd /tmp/acu-diff && npm init -y && npm i esbuild pinyin-p
 node tests/tools/overdue-differential.cjs <数据库仓库路径> /tmp/acu-diff [种子] [聊天数]
 ```
 
-V17.8.7 对数据库 1.4.3 跑了多个种子共约 26 万组，全部一致。数据库改了填表历史的读法
+V17.8.7 对数据库 1.4.3 跑了多个种子共约 26 万组，全部一致。V17.8.8 起对照里加了「回复太短」（待填楼用数据库自己的函数选，切批和长度门槛照 `update-orchestrator.ts` 写），两个种子约 23 万组一致；故意把前端改成「看每批第一楼」后它能查出来。数据库改了填表历史的读法
 （`db-contract` 的 D-9 变红）之后，改完前端要重跑这个。
+
+### 随机操作测试（`tools/random-actions.py`，手动跑）
+
+浏览器场景测试回放的是想到的场景；这个脚本在六种设置组合下对前端做随机操作（随机点、填字、改下拉框、按 Esc），
+中间穿插数据库通知、一轮完整对话、删楼、切聊天 / 回首页，每一步检查没有报错、各种块最多一个、嵌入块挂在最新 AI 楼上。
+需要 Python + Playwright + Chromium（同 `browser-harness.py`），出问题时会打印之前的 12 步，同一个种子可重放。
+
+```bash
+python3 -I tests/tools/random-actions.py index.js [种子] [每轮步数] [轮数]
+```
+
+V17.8.8 时跑了约一万步没有发现问题。它只说明乱点不会点坏，查不出「算错了」这一类。
 
 ## 数据库更新后
 

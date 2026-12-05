@@ -861,4 +861,110 @@ window.__stChat = [{ is_user: false, mes: 'greeting' }, { is_user: true, mes: 'u
     check('T0 no page errors (overdue hint, float run)', not errs, '; '.join(errs)[:200])
     b.close()
 
+    # T25 (V17.8.8)
+    # (a) 回复太短：数据库自动填表会跳过「最后一楼不到最小回复长度」的批（默认 500 字符）。旧代码每来一条短回复 ⚡ 都亮。
+    #     假数据库按真实默认值给出门槛 500、每批 2 楼；第 2 楼填过，后面来了一条 120 字的回复。
+    SHORT_DB = OVERDUE_DB + r"""
+    window.AutoCardUpdaterAPI.getUpdateConfigParams = () => ({ autoUpdateThreshold: 3, autoUpdateFrequency: 1, updateBatchSize: 2, autoUpdateTokenThreshold: 500 });
+    const __long = 'x'.repeat(600), __short = 'x'.repeat(120);
+    const __f = window.__filled(['sheet_a', 'sheet_b']); __f.mes = __long;
+    window.__stChat = [{ is_user: false, mes: __long }, { is_user: true, mes: 'u' }, __f, { is_user: true, mes: 'u' }, { is_user: false, mes: __short }];
+    """
+    b, pg, errs = boot(p, post_mock=SHORT_DB)
+    pg.wait_for_timeout(3200)
+    s0 = pg.evaluate(hint)
+    check('T25 a reply shorter than the database\'s minimum length is not reported as a missed fill', not s0['on'] and s0['title'] == '立即手动更新', json.dumps(s0, ensure_ascii=False))
+    # 再来一条够长的回复，数据库没填上（比如 API 报错）：这才是漏填
+    pg.evaluate("() => { window.__stChat.push({ is_user: true, mes: 'u' }, { is_user: false, mes: 'x'.repeat(600) }); window.__emit('message_received', 6); }")
+    pg.wait_for_timeout(2200)
+    s1 = pg.evaluate(hint)
+    check('T25 a long reply left unfilled still lights the ⚡', s1['on'] and '主角信息 攒了 2 层' in s1['title'], json.dumps(s1, ensure_ascii=False))
+    check('T0 no page errors (short reply run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
+    # (b) 点了发送，酒馆却没去生成（斜杠命令 / 没连上 API）：酒馆发「开始生成」但不发「生成结束」，也没有新楼层。
+    #     旧代码里行动选项一直藏到下一次生成结束。假页面补上酒馆的发送按钮和停止按钮。
+    SEND_DOM = OPT_ENTER + r"""
+    document.body.insertAdjacentHTML('beforeend', '<div id="send_but">send</div><div id="mes_stop" style="display:none">stop</div>');
+    const __ctx1 = window.SillyTavern.getContext;
+    window.SillyTavern.getContext = () => { const c = __ctx1(); Object.assign(c.eventTypes, { GENERATION_STARTED: 'generation_started', GENERATION_ENDED: 'generation_ended' }); return c; };
+    window.__emit = (e, ...a) => (listeners[e] || []).forEach(f => f(...a));
+    """
+    b, pg, errs = boot(p, {'showDashboard': False, 'showOptionPanel': True}, post_mock=SEND_DOM)
+    pg.evaluate("() => window.__notify()"); pg.wait_for_timeout(300)
+    opts = lambda: pg.evaluate("() => document.querySelectorAll('.acu-embedded-options-container .acu-opt-btn').length")
+    n0 = opts()
+    pg.evaluate("() => { document.getElementById('send_textarea').value = '/echo hi'; document.getElementById('send_but').click(); window.__emit('generation_started', 'normal', {}, false); document.getElementById('send_textarea').value = ''; }")
+    pg.wait_for_timeout(300); n1 = opts()
+    pg.wait_for_timeout(2500); n2 = opts()
+    pg.wait_for_timeout(2200); n3 = opts()
+    check('T25 a send that never generates (slash command): options hide, then come back after about 4s', n0 == 2 and n1 == 0 and n2 == 0 and n3 == 2, f'{n0}->{n1}->{n2}->{n3}')
+    # 真在生成（停止按钮亮着）：一直藏着，直到生成结束
+    pg.evaluate("() => { document.getElementById('send_but').click(); window.__emit('generation_started', 'normal', {}, false); document.getElementById('mes_stop').style.display = 'flex'; }")
+    pg.wait_for_timeout(5200); g1 = opts()
+    pg.evaluate("() => { document.getElementById('mes_stop').style.display = 'none'; window.__emit('generation_ended'); }")
+    pg.wait_for_timeout(300); g2 = opts()
+    check('T25 while the tavern is really generating (stop button shown) the options stay hidden', g1 == 0 and g2 == 2, f'{g1}->{g2}')
+    check('T0 no page errors (send watchdog run)', not errs, '; '.join(errs)[:200])
+    b.close()
+    # 悬浮球形态：选项在「行动选项」小球里，藏起和放回都要跟上（主球的小红点、小球列）
+    b, pg, errs = boot(p, {'showDashboard': False, 'showOptionPanel': True, 'floatBall': True}, wait_state='attached', post_mock=SEND_DOM)
+    pg.evaluate("() => window.__notify()"); pg.wait_for_timeout(300)
+    fopt = lambda: pg.evaluate("() => ({ win: !!document.getElementById('acu-float-options'), dot: document.getElementById('acu-float-ball').classList.contains('acu-float-has-dot'), sub: !!document.querySelector('#acu-float-menu .acu-float-sub[data-view=\"options\"]') })")
+    f0 = fopt()
+    pg.evaluate("() => { document.getElementById('send_but').click(); window.__emit('generation_started', 'normal', {}, false); }")
+    pg.wait_for_timeout(300); f1 = fopt()
+    pg.wait_for_timeout(4500); f2 = fopt()
+    yes, no = {'win': True, 'dot': True, 'sub': True}, {'win': False, 'dot': False, 'sub': False}
+    check('T25 float-ball form: the options ball goes away on send and comes back when nothing was generated', f0 == yes and f1 == no and f2 == yes, json.dumps([f0, f1, f2]))
+    check('T0 no page errors (send watchdog, float run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
+    # (c) 选项表存在但一个选项都没有：旧代码每个楼层事件都整体重绘一遍前端
+    EMPTY_OPTS = SEND_DOM + r"""
+    window.__data.sheet_OptionsNew.content = [window.__data.sheet_OptionsNew.content[0]];
+    const __ctx2 = window.SillyTavern.getContext;
+    window.SillyTavern.getContext = () => { const c = __ctx2(); Object.assign(c.eventTypes, { MESSAGE_SWIPED: 'message_swiped' }); return c; };
+    """
+    b, pg, errs = boot(p, {'showDashboard': False, 'showOptionPanel': True}, post_mock=EMPTY_OPTS)
+    pg.evaluate("() => window.__notify()"); pg.wait_for_timeout(300)
+    pg.evaluate("() => { window.__n = 0; new MutationObserver(m => m.forEach(r => r.addedNodes.forEach(n => { if (n.classList && n.classList.contains('acu-wrapper')) window.__n++; }))).observe(document.body, { childList: true, subtree: true }); }")
+    for _ in range(4):
+        pg.evaluate("() => window.__emit('message_swiped', 1)"); pg.wait_for_timeout(120)
+    rebuilt = pg.evaluate("() => window.__n")
+    # 选项填进来之后照常显示
+    pg.evaluate("() => { const d = JSON.parse(JSON.stringify(window.__data)); d.sheet_OptionsNew.content.push(['1', '去东边', '去西边']); window.__data = d; window.__notify(); }")
+    pg.wait_for_timeout(300)
+    check('T25 an options table with no options does not make every floor event rebuild the frontend', rebuilt == 0 and opts() == 2, f'rebuilds={rebuilt} options_after_fill={opts()}')
+    check('T0 no page errors (empty options run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
+    # (d) 仪表盘卡槽的「绑定表格」里不该列出选项表（选了只会显示「未找到表格」）
+    b, pg, errs = boot(p, {'showOptionPanel': True}, post_mock=OPT_ENTER)
+    pg.evaluate("() => window.__notify()"); pg.wait_for_timeout(300)
+    pg.evaluate("() => { const b = document.querySelector('.acu-dash-ctrl-bar'); const w = document.querySelector('.acu-dash-content-wrapper'); if (b && w && getComputedStyle(w).opacity === '0') b.click(); }"); pg.wait_for_timeout(300)
+    pg.evaluate("() => document.querySelector('#acu-btn-dash-edit-emb').click()"); pg.wait_for_timeout(300)
+    pg.evaluate("() => document.querySelector('.acu-slot-setting-btn').click()"); pg.wait_for_timeout(300)
+    choices = pg.evaluate("() => [...document.querySelectorAll('#slot-table option')].map(o => o.value)")
+    check('T25 dashboard slot settings do not offer the options table', choices == ['', '主角信息', '背包'], json.dumps(choices, ensure_ascii=False))
+    check('T0 no page errors (slot settings run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
+    # (e) 浏览器存储满时，展开的嵌入式仪表盘来一条新回复又自己收起（新回复会新建容器，旧代码从存储读回旧状态）
+    b, pg, errs = boot(p, {'showDashboard': True})
+    pg.evaluate("() => { Storage.prototype.setItem = function() { throw new DOMException('full', 'QuotaExceededError'); }; }")
+    dh = lambda: pg.evaluate("() => { const w = document.querySelector('.acu-embedded-dashboard-container .acu-dash-content-wrapper'); return w ? getComputedStyle(w).opacity : null; }")
+    d0 = dh()
+    pg.evaluate("() => document.querySelector('.acu-dash-ctrl-bar').click()"); pg.wait_for_timeout(500); d1 = dh()
+    pg.evaluate("""() => { const chat = document.getElementById('chat'); const w = chat.querySelector(':scope > .acu-wrapper');
+        const add = (id, user) => { const d = document.createElement('div'); d.className = 'mes'; d.setAttribute('mesid', id); d.setAttribute('is_user', String(user));
+            d.innerHTML = '<div class="mes_block"><span class="name_text">' + (user ? 'User' : 'Bot') + '</span><div class="mes_text">m</div></div>'; chat.insertBefore(d, w); };
+        add(2, true); add(3, false); window.__notify(); }""")
+    pg.wait_for_timeout(600)
+    where = pg.evaluate("() => document.querySelector('.acu-embedded-dashboard-container')?.closest('.mes')?.getAttribute('mesid')")
+    d2 = dh()
+    check('T25 embedded dashboard stays expanded on the next reply when storage is full', d0 == '0' and d1 == '1' and where == '3' and d2 == '1', f'{d0}->{d1}->(mes {where}) {d2}')
+    check('T0 no page errors (dashboard collapse run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
 print(f'\n{sum(results)}/{len(results)} passed')

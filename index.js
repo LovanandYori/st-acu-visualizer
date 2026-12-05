@@ -2,7 +2,7 @@
     'use strict';
     
     const SCRIPT_ID = 'acu_visualizer_ui_v20_pagination';
-    const EXT_VERSION = '17.8.7'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
+    const EXT_VERSION = '17.8.8'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
     const STORAGE_KEY_TABLE_ORDER = 'acu_table_order';
     const STORAGE_KEY_ACTION_ORDER = 'acu_action_order';
     const STORAGE_KEY_ACTIVE_TAB = 'acu_active_tab';
@@ -157,6 +157,8 @@
     let optCollapseMem = null;
     // 「被替换的正文」框同理
     let repCollapseMem = null;
+    // 嵌入式仪表盘的展开/收起同理：每来一条新回复都会新建容器，存储满时读回来的还是旧值
+    let dashCollapseMem = null;
     let isCollapsed = (() => { try { return localStorage.getItem(STORAGE_KEY_UI_COLLAPSE) === 'true'; } catch (e) { return false; } })();
     let globalScrollTop = 0;
     let currentPage = 1;
@@ -203,6 +205,11 @@
     let hostGenerating = false;
     // 点了发送/选项后、用户楼还没入楼前（剧情推进等可能拖好几秒）先藏起，记下当时的最新楼层身份
     let optionsSendSuppressedKey = null;
+    // 发送后「酒馆到底有没有开始生成」的看门狗（见 armSendWatch）
+    let sendWatchTimer = null;
+    // 最近一次渲染在「该显示选项」的情况下一个选项按钮都没画出来时，记下当时的 选项数据指纹|最新楼层；
+    // 两样都没变就不用为了「选项该显没显」再整体重绘（见 syncOptionsVisibility）
+    let optionsNothingToShowKey = null;
     // 最近一次渲染「想要」显示的嵌入块；虚拟化下目标楼被重建后据此补挂（见 reattachEmbedsAfterRemount）
     let embedWanted = { dashboard: false };
     let lastEmbedReattachTarget = null;
@@ -2954,7 +2961,7 @@
                                     </div>
                                 </div>
                             </div><div class="acu-control-row">
-                                <div class="acu-label-col"><span class="acu-label-main">漏填提醒</span><span class="acu-label-sub" style="font-weight:normal">有表攒够了楼层却没填时，⚡ 键会轻轻呼吸（需要数据库 1.4.2 及以上）</span></div>
+                                <div class="acu-label-col"><span class="acu-label-main">漏填提醒</span><span class="acu-label-sub" style="font-weight:normal">有表攒够了楼层却没填时，⚡ 键会轻轻呼吸（需要数据库 1.4.2 及以上；回复太短、数据库自己不填的不算）</span></div>
                                 <div class="acu-input-col">
                                     <label class="acu-switch">
                                         <input type="checkbox" id="cfg-overdue-hint" ${config.overdueHint !== false ? 'checked' : ''}>
@@ -3378,7 +3385,8 @@ ${allTableNames.map(tName => {
                 // 首次创建或位置变更
                 // 记住上次展开/收起（默认收起）：新回复会新建容器，不记的话每次新回复仪表盘都会自己收起
                 let isCollapsed = true;
-                try { isCollapsed = localStorage.getItem(STORAGE_KEY_DASH_COLLAPSE) !== 'false'; } catch (_) {}
+                if (dashCollapseMem !== null) isCollapsed = dashCollapseMem;
+                else { try { isCollapsed = localStorage.getItem(STORAGE_KEY_DASH_COLLAPSE) !== 'false'; } catch (_) {} }
                 if (isDashEditing) isCollapsed = false;
 
                 const $container = $('<div class="acu-embedded-dashboard-container" style="margin-top: 6px; width: 100%; clear: both;"></div>');
@@ -3442,12 +3450,14 @@ ${allTableNames.map(tName => {
                         $wrapper.css({ 'height': (window.innerWidth <= 768 ? 'auto' : '500px'), 'opacity': '1', 'padding': '0' });
                         $header.css({ 'border-radius': '12px 12px 0 0', 'margin-bottom': '-1px' });
                         $container.find('#acu-btn-dash-edit-emb').css('display', 'inline-flex');
-                        try { localStorage.setItem(STORAGE_KEY_DASH_COLLAPSE, 'false'); } catch (_) {}
+                        dashCollapseMem = false;
+                        try { localStorage.setItem(STORAGE_KEY_DASH_COLLAPSE, 'false'); } catch (_) { /* 存储满：本页内存里仍记着 */ }
                     } else {
                         $wrapper.css({ 'height': '0', 'opacity': '0', 'padding': '0' });
                         $header.css({ 'border-radius': '12px', 'margin-bottom': '0' });
                         $container.find('#acu-btn-dash-edit-emb').hide();
-                        try { localStorage.setItem(STORAGE_KEY_DASH_COLLAPSE, 'true'); } catch (_) {}
+                        dashCollapseMem = true;
+                        try { localStorage.setItem(STORAGE_KEY_DASH_COLLAPSE, 'true'); } catch (_) { /* 存储满：本页内存里仍记着 */ }
                     }
                 });
 
@@ -3605,7 +3615,8 @@ ${allTableNames.map(tName => {
     // （数据库仓库 update-scheduler.ts / table-history.ts / message-handler.ts）：
     //   · AI 楼 = 所有非用户楼，按出现顺序从 1 编号（开场白是第 1 楼）；
     //   · 一张表「已填到第几楼」= 聊天里最靠后那条填表记录的楼号，再和导入基线取大；
-    //   · 待填楼 = 这之后的可填楼（旁白、工具调用楼不算）；去掉「跳过最新 N 层」后 >= 该表频率就是漏填。
+    //   · 待填楼 = 这之后的可填楼（旁白、工具调用楼不算）；去掉「跳过最新 N 层」后 >= 该表频率就是漏填；
+    //   · 但数据库现在去填也什么都不会填的不算（回复太短，见 hasFillableBatch，V17.8.8）。
     // 只读聊天消息上的字段和数据库的只读接口，不写任何东西。
     const OVERDUE_BREATH_CLASS = 'acu-overdue-breath';
     const STORAGE_KEY_OVERDUE_SKIP = 'acu_overdue_global_skip';
@@ -3776,9 +3787,25 @@ ${allTableNames.map(tName => {
         }
         return { aiIndices, tracked, baseline };
     };
-    // 返回 { overdue: [{key,name,freq,pending}], sheets: {key: {tracked,pending,followsGlobalSkip}} }。
+    // 数据库自动填表时把一张表的待填楼按「每批几楼」切成批，哪一批的最后一楼正文长度不到
+    // 「触发填表的最小回复长度」（设置项 autoUpdateTokenThreshold，按字符数算，默认 500）就跳过那一批
+    // （update-orchestrator.ts 的 reply_below_threshold）。所有批都会被跳过 = 数据库现在去填也什么都不填，
+    // 这不算漏填：不照这条算的话，每来一条短回复 ⚡ 都会亮（V17.8.8 修）。
+    // indices = 数据库会去填的那些楼在 chat 里的下标（已去掉「跳过最新 N 层」）。切法照抄数据库的循环。
+    const replyLengthOf = (m) => { const t = m && (m.mes || m.message || ''); return typeof t === 'string' ? t.length : 0; };
+    const hasFillableBatch = (chat, indices, batchSize, minReplyLength) => {
+        if (!(minReplyLength > 0)) return indices.length > 0;
+        const size = Math.max(1, Number(batchSize) || 2);
+        for (let i = 0; i < indices.length; i += size) {
+            const batch = indices.slice(i, i + size);
+            if (batch.length && replyLengthOf(chat[batch[batch.length - 1]]) >= minReplyLength) return true;
+        }
+        return false;
+    };
+    // 返回 { overdue: [{key,name,freq,pending}], sheets: {key: {tracked,pending,followsGlobalSkip,tailShort,deferredShort}} }。
     // 开场白（聊天第 0 条）不计入待填楼：数据库不会为开场白单独安排填表，只有开场白的新聊天不该亮。
-    const computeOverdueSheets = (chat, tableData, isoKey, globalFreq, globalSkip) => {
+    // globalBatch / minReplyLength 不传时不做「回复太短」那条判断（等同旧行为）。
+    const computeOverdueSheets = (chat, tableData, isoKey, globalFreq, globalSkip, globalBatch, minReplyLength) => {
         const result = { overdue: [], sheets: {} };
         if (!Array.isArray(chat) || !chat.length || !isObjRecord(tableData)) return result;
         const sheets = [];
@@ -3789,12 +3816,15 @@ ${allTableNames.map(tName => {
             // -1（或没填）= 跟随全局；0 = 这张表不参与自动填表
             const rawFreq = Number.isFinite(uc.updateFrequency) ? uc.updateFrequency : -1;
             const rawSkip = Number.isFinite(uc.skipFloors) ? uc.skipFloors : -1;
+            const rawBatch = Number.isFinite(uc.batchSize) ? uc.batchSize : -1;
             const freq = rawFreq === -1 ? globalFreq : rawFreq;
             if (!(freq > 0)) continue;
             sheets.push({
                 key, name: sheet.name || key, freq,
                 followsGlobalSkip: rawSkip === -1,
                 skip: Math.max(0, rawSkip === -1 ? globalSkip : rawSkip),
+                // 每批几楼：表上填了正数用表的，否则用全局的（update-scheduler.ts 里全局缺省按 3）
+                batch: rawBatch > 0 ? rawBatch : (Number(globalBatch) > 0 ? Number(globalBatch) : 3),
             });
         }
         if (!sheets.length) return result;
@@ -3802,12 +3832,23 @@ ${allTableNames.map(tName => {
         for (const s of sheets) {
             const done = Math.max(tracked[s.key], baseline[s.key]);
             let pending = 0;
+            // eligible = 数据库眼里的待填楼（含开场白，切批时它也占位置）
+            const eligible = [];
             for (let ord = Math.max(0, Math.trunc(done) || 0); ord < aiIndices.length; ord++) {
                 const idx = aiIndices[ord];
-                if (idx !== 0 && !isNonFillAiFloor(chat[idx])) pending++;
+                if (isNonFillAiFloor(chat[idx])) continue;
+                eligible.push(idx);
+                if (idx !== 0) pending++;
             }
-            result.sheets[s.key] = { tracked: tracked[s.key], pending, followsGlobalSkip: s.followsGlobalSkip };
-            if (pending - s.skip >= s.freq) result.overdue.push({ key: s.key, name: s.name, freq: s.freq, pending });
+            const skipN = Math.max(0, Math.trunc(Number(s.skip)) || 0);
+            const toFill = skipN > 0 ? eligible.slice(0, Math.max(0, eligible.length - skipN)) : eligible;
+            const checkLength = minReplyLength > 0;
+            // 剩下的待填楼里有没有「太短」的：有的话，它们没填上可能是因为短，不能拿来认「跳过最新 N 层」
+            const tailShort = checkLength && eligible.some((idx) => idx !== 0 && replyLengthOf(chat[idx]) < minReplyLength);
+            const due = pending - s.skip >= s.freq;
+            const deferredShort = due && checkLength && !hasFillableBatch(chat, toFill, s.batch, minReplyLength);
+            result.sheets[s.key] = { tracked: tracked[s.key], pending, followsGlobalSkip: s.followsGlobalSkip, tailShort, deferredShort };
+            if (due && !deferredShort) result.overdue.push({ key: s.key, name: s.name, freq: s.freq, pending });
         }
         return result;
     };
@@ -3840,7 +3881,8 @@ ${allTableNames.map(tName => {
         for (const key of Object.keys(sheets)) {
             const s = sheets[key];
             now[key] = s.tracked;
-            if (prev && s.followsGlobalSkip && Object.prototype.hasOwnProperty.call(prev, key) && s.tracked > prev[key]) {
+            // 剩下的楼里有太短的（数据库因为短才没填）时这次不算数：分不清是「跳过最新 N 层」还是「太短」
+            if (prev && s.followsGlobalSkip && !s.tailShort && Object.prototype.hasOwnProperty.call(prev, key) && s.tracked > prev[key]) {
                 seen = seen === null ? s.pending : Math.min(seen, s.pending);
             }
         }
@@ -3907,11 +3949,14 @@ ${allTableNames.map(tName => {
         try { cfg = typeof api.getUpdateConfigParams === 'function' ? api.getUpdateConfigParams() : null; } catch (_) {}
         const globalFreq = Number(cfg && cfg.autoUpdateFrequency) || 1;
         const exposedSkip = cfg && Number.isFinite(cfg.skipUpdateFloors) ? Math.max(0, Math.floor(cfg.skipUpdateFloors)) : null;
-        let res = computeOverdueSheets(chat, data, ctx.isolationKey, globalFreq, exposedSkip !== null ? exposedSkip : getLearnedGlobalSkip());
+        // 每批几楼、触发填表的最小回复长度：数据库自动填表会跳过「最后一楼太短」的批（见 hasFillableBatch）
+        const globalBatch = Number(cfg && cfg.updateBatchSize) || 0;
+        const minReplyLength = Math.max(0, Number(cfg && cfg.autoUpdateTokenThreshold) || 0);
+        let res = computeOverdueSheets(chat, data, ctx.isolationKey, globalFreq, exposedSkip !== null ? exposedSkip : getLearnedGlobalSkip(), globalBatch, minReplyLength);
         if (exposedSkip === null) {
             const seen = observeGlobalSkip(ctx.chatId, res.sheets);
             if (seen !== null && applySkipObservation(seen)) {
-                res = computeOverdueSheets(chat, data, ctx.isolationKey, globalFreq, getLearnedGlobalSkip());
+                res = computeOverdueSheets(chat, data, ctx.isolationKey, globalFreq, getLearnedGlobalSkip(), globalBatch, minReplyLength);
             }
         }
         return { status: 'ok', list: res.overdue };
@@ -4187,6 +4232,24 @@ ${allTableNames.map(tName => {
         } catch (_) { return ''; }
     };
 
+    // 选项表识别（processJsonData 之后的 表名 → 表）：
+    // 路径1 - 表名含'选项'（强信号）；
+    // 路径2 - uid 为 sheet_OptionsNew（默认选项表）；
+    // 路径3 - 形态特征：除 row_id 之外的列名都以'选项'开头。
+    //   这是选项表的本质特征（选项一/二/…/N），既能兼容扩列，
+    //   又能排除只是某列偶然含'选项'字样的其他表（上轮过宽识别的根因）。
+    // 选项表不进导航栏、也不能当仪表盘卡槽的数据来源，两处共用这一个判断。
+    const isOptionSheetEntry = (name, sheet) => {
+        const headersNoId = Array.isArray(sheet?.headers)
+            ? sheet.headers.filter(h => h && String(h).toLowerCase() !== 'row_id')
+            : [];
+        const looksLikeOptionsByShape = headersNoId.length > 0
+            && headersNoId.every(h => String(h).trim().startsWith('选项'));
+        return String(name).includes('选项')
+            || sheet?.key === 'sheet_OptionsNew'
+            || looksLikeOptionsByShape;
+    };
+
     const renderInterface = (forceRefresh = false) => {
         const { $ } = getCore();
         if (!$) return;
@@ -4204,21 +4267,7 @@ ${allTableNames.map(tName => {
             if(allTables) {
                  Object.keys(allTables).forEach(k => {
                      const sheet = allTables[k];
-                     // 选项表识别收紧：
-                     // 路径1 - 表名含'选项'（强信号）；
-                     // 路径2 - uid 为 sheet_OptionsNew（默认选项表）；
-                     // 路径3 - 形态特征：除 row_id 之外的列名都以'选项'开头。
-                     //   这是选项表的本质特征（选项一/二/…/N），既能兼容扩列，
-                     //   又能排除只是某列偶然含'选项'字样的其他表（上轮过宽识别的根因）。
-                     const headersNoId = Array.isArray(sheet?.headers)
-                         ? sheet.headers.filter(h => h && String(h).toLowerCase() !== 'row_id')
-                         : [];
-                     const looksLikeOptionsByShape = headersNoId.length > 0
-                         && headersNoId.every(h => String(h).trim().startsWith('选项'));
-                     const isOptionSheet = k.includes('选项')
-                         || sheet?.key === 'sheet_OptionsNew'
-                         || looksLikeOptionsByShape;
-                     if (isOptionSheet) {
+                     if (isOptionSheetEntry(k, sheet)) {
                          if (config.showOptionPanel !== false) {
                              optionTables.push(sheet);
                          }
@@ -4379,6 +4428,8 @@ ${allTableNames.map(tName => {
                     optionBtnContent = buttonsHtml;
                 }
             }
+            // 该显示选项、却一个按钮都没有（选项表是空的 / 关了选项面板）：记下来，楼层事件不必为它反复重绘
+            optionsNothingToShowKey = (!optionBtnContent && shouldShowOptions()) ? `${lastOptionDataCheck}|${getLatestFloorKey()}` : null;
 
 
             // ≤4：每行排满；>4：每行最多 3，flex 居中（末行也居中）
@@ -4851,9 +4902,12 @@ ${allTableNames.map(tName => {
         const { $ } = getCore();
         if (!$) return;
         const show = shouldShowOptions();
+        // 上次渲染已经确认过「没有可显示的选项」，之后选项数据和最新楼层都没变：再重绘一遍也还是没有
+        const nothingToShow = show && optionsNothingToShowKey !== null
+            && optionsNothingToShowKey === `${lastOptionDataCheck}|${getLatestFloorKey()}`;
         if (isFloatMode()) {
             if (!show) { clearFloatOptions(); return; }
-            if (!floatOptionsHtml && lastOptionDataCheck !== '' && !inEditingContext()) { try { renderInterface(false); } catch (_) {} }
+            if (!floatOptionsHtml && lastOptionDataCheck !== '' && !nothingToShow && !inEditingContext()) { try { renderInterface(false); } catch (_) {} }
             return;
         }
         const $opts = $('.acu-embedded-options-container');
@@ -4862,9 +4916,49 @@ ${allTableNames.map(tName => {
             return;
         }
         // 目标楼没挂载（虚拟化下翻到了别处）时无处可挂，等它挂载后由 reattachEmbedsAfterRemount 补
-        if (!$opts.length && !inEditingContext() && getEmbeddedTargetBlock()) {
+        if (!$opts.length && !nothingToShow && !inEditingContext() && getEmbeddedTargetBlock()) {
             try { renderInterface(false); } catch (_) {}
         }
+    };
+
+    // 酒馆界面上是不是「生成中」的样子：停止按钮亮着，或 body 带 data-generating。数据库做发送前任务
+    // （剧情推进等）时也会把这两样摆出来（1.2.4 起，host-input.ts 的 beginHostGenerationUi_ACU）。
+    // 页面上找不到停止按钮时返回 null = 认不出来。
+    const hostShowsGenerating = () => {
+        try {
+            const doc = (window.parent || window).document || document;
+            const stop = doc.getElementById('mes_stop');
+            if (!stop) return null;
+            if (doc.body && doc.body.dataset && doc.body.dataset.generating === 'true') return true;
+            return getComputedStyle(stop).display !== 'none';
+        } catch (_) { return null; }
+    };
+    // 点了发送，酒馆却没有真的去生成：输入的是斜杠命令、没连上 API、没选角色……这些情况酒馆会发
+    // 「开始生成」但不发「生成结束」（script.js 的 Generate 里那几处提前 return），选项就一直藏到
+    // 下一次生成结束，那时已经是新的选项了。这里在发送后隔 2 秒看一眼，连续两次（约 4 秒）楼层没变、
+    // 酒馆也不是生成中的样子，就当这次没发出去，把选项放回来。认不出酒馆状态时什么都不做（保持原行为）。
+    const SEND_WATCH_MS = 2000;
+    const armSendWatch = () => {
+        if (sendWatchTimer) { clearTimeout(sendWatchTimer); sendWatchTimer = null; }
+        const key = optionsSendSuppressedKey;
+        if (key === null || key === undefined) return;
+        let idleTicks = 0;
+        const tick = () => {
+            sendWatchTimer = null;
+            // 已经解除（生成结束 / 切聊天），或楼层变了（用户楼入楼了）：没有要兜的了
+            if (optionsSendSuppressedKey !== key || getLatestFloorKey() !== key) return;
+            const busy = hostShowsGenerating();
+            if (busy === null) return;
+            idleTicks = busy ? 0 : idleTicks + 1;
+            if (idleTicks >= 2) {
+                optionsSendSuppressedKey = null;
+                hostGenerating = false;
+                syncOptionsVisibility();
+                return;
+            }
+            sendWatchTimer = setTimeout(tick, SEND_WATCH_MS);
+        };
+        sendWatchTimer = setTimeout(tick, SEND_WATCH_MS);
     };
 
     // 点发送/点选项的那一刻先藏：用户楼要等剧情推进等前置处理完才入楼，期间最新楼层还是旧 AI 楼。
@@ -4872,6 +4966,7 @@ ${allTableNames.map(tName => {
         optionsSendSuppressedKey = getLatestFloorKey();
         $('.acu-embedded-options-container').remove();
         if (isFloatMode()) clearFloatOptions();
+        armSendWatch();
     };
 
     // 正文列内容盒 = .mes_text 去掉左右 padding 后的可视文字区。
@@ -7206,7 +7301,8 @@ const checkRowChanged = (realIdx, row) => {
 
         const rawData = getTableData();
         const processedTables = rawData ? processJsonData(rawData) : {};
-        const tableNames = Object.keys(processedTables);
+        // 选项表不在仪表盘能用的表里（renderInterface 把它分出去了），列出来选了只会显示「未找到表格」
+        const tableNames = Object.keys(processedTables).filter(n => !isOptionSheetEntry(n, processedTables[n]));
 
         let activeTableName = currentSlotCfg.text;
         if (!tableNames.includes(activeTableName)) {

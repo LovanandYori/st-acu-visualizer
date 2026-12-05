@@ -6,6 +6,8 @@
 // 打包出来，和前端的 resolveFillFrontier / computeOverdueSheets 喂同样的随机聊天，逐张表比：
 //   已填前沿（填表记录、导入基线）必须相等；待填楼数必须相等（前端不计开场白，比较时扣掉）；
 //   数据库对畸形存档帧抛错时，前端也必须抛错。
+//   V17.8.8 起还比「回复太短」：待填楼用数据库自己的函数选，切批和长度门槛照 update-orchestrator.ts 写，
+//   前端算不算漏填必须和「数据库至少有一批会真的去填」一致。
 //
 // 需要 esbuild 和 pinyin-pro（数据库源码依赖它），不进本仓依赖：
 //   mkdir /tmp/acu-diff && cd /tmp/acu-diff && npm init -y && npm i esbuild pinyin-pro
@@ -107,7 +109,9 @@ function genChat(isoKey) {
     if (chance(0.4) && i > 0) { chat.push({ is_user: true, mes: 'u' }); continue; }
     if (chance(0.03)) { chat.push(null); continue; }
     floor++;
-    const m = { is_user: false, mes: 'a' };
+    // 正文长度随机（V17.8.8：回复太短的批数据库会跳过），偶尔放在 message 字段上或干脆没有
+    const text = 'a'.repeat(pick([0, 1, 2, 3, 4, 5, 6, 9]));
+    const m = { is_user: false, ...(chance(0.85) ? { mes: text } : chance(0.5) ? { message: text } : {}) };
     if (chance(0.1)) m.extra = { type: 'narrator' };
     if (chance(0.1)) { m.is_system = true; if (chance(0.6)) m.extra = { ...(m.extra || {}), tool_invocations: [] }; }
     if (chance(0.5)) {
@@ -127,7 +131,7 @@ function genChat(isoKey) {
   return chat;
 }
 
-let compared = 0, bad = 0, nonzero = 0, threw = 0;
+let compared = 0, bad = 0, nonzero = 0, threw = 0, shortChecked = 0, shortDeferred = 0;
 for (let t = 0; t < N; t++) {
   const isoKey = chance(0.6) ? '' : 'iso1';
   const chat = genChat(isoKey);
@@ -147,13 +151,31 @@ for (let t = 0; t < N; t++) {
     if (d.lastCompletedAiFloor > 0) nonzero++;
     const dbPending = db.selectFillEligibleIndices_ACU(chat, aiIdx, d.lastCompletedAiFloor, 0, i => !db.isNonFillAiFloor_ACU(chat[i])).filter(i => i !== 0).length;
     const myPending = mine.compute(chat, { [k]: { name: k, updateConfig: { updateFrequency: 1, skipFloors: 0 } } }, isoKey, 1, 0).sheets[k].pending;
-    const same = my.tracked[k] === d.lastTrackedUpdateAiFloor && my.baseline[k] === d.lastImportBaselineAiFloor && myPending === dbPending;
+    // 回复太短（V17.8.8）：待填楼用数据库自己的 selectFillEligibleIndices_ACU 选（含开场白、去掉跳过的层），
+    // 切批和「最后一楼长度 < 门槛就跳过」照 update-orchestrator.ts 那几行写；前端说「漏填」当且仅当
+    // 攒够了（前端口径：不计开场白）且数据库至少有一批会真的去填。
+    const skip = pick([0, 0, 1, 2]), batch = pick([1, 2, 3, 4]), minLen = pick([0, 3, 5, 7]);
+    const dbIndices = db.selectFillEligibleIndices_ACU(chat, aiIdx, d.lastCompletedAiFloor, skip, i => !db.isNonFillAiFloor_ACU(chat[i]));
+    const batchSize = Math.max(1, Number(batch) || 2);
+    let dbWouldFill = false;
+    for (let i = 0; i < dbIndices.length; i += batchSize) {
+      const batchIndices = dbIndices.slice(i, i + batchSize);
+      const last = chat[batchIndices[batchIndices.length - 1]];
+      const content = last?.mes || last?.message || '';
+      if (!(content.length < minLen)) dbWouldFill = true;
+    }
+    const expectOverdue = (dbPending - skip >= 1) && dbWouldFill;
+    const mineRes = mine.compute(chat, { [k]: { name: k, updateConfig: { updateFrequency: 1, skipFloors: skip, batchSize: batch } } }, isoKey, 1, 0, 3, minLen);
+    const myOverdue = mineRes.overdue.length === 1;
+    shortChecked++; if (dbPending - skip >= 1 && !dbWouldFill) shortDeferred++;
+    const same = my.tracked[k] === d.lastTrackedUpdateAiFloor && my.baseline[k] === d.lastImportBaselineAiFloor && myPending === dbPending && myOverdue === expectOverdue;
     if (!same) {
       bad++;
       if (bad <= 3) console.log('不一致', JSON.stringify({ 表: k, 隔离槽: isoKey, 前端: { 填表记录: my.tracked[k], 导入基线: my.baseline[k], 待填: myPending },
-        数据库: { 填表记录: d.lastTrackedUpdateAiFloor, 导入基线: d.lastImportBaselineAiFloor, 待填: dbPending }, chat }).slice(0, 3000));
+        数据库: { 填表记录: d.lastTrackedUpdateAiFloor, 导入基线: d.lastImportBaselineAiFloor, 待填: dbPending },
+        太短: { 跳过: skip, 每批: batch, 门槛: minLen, 数据库会去填的楼: dbIndices, 应算漏填: expectOverdue, 前端算漏填: myOverdue }, chat }).slice(0, 3000));
     }
   }
 }
-console.log(`比较 ${compared} 组（其中前沿非 0 的 ${nonzero} 组、两边都抛错的 ${threw} 组）；不一致 ${bad} 组`);
+console.log(`比较 ${compared} 组（其中前沿非 0 的 ${nonzero} 组、两边都抛错的 ${threw} 组；「回复太短」判断 ${shortChecked} 组，其中因太短不算漏填的 ${shortDeferred} 组）；不一致 ${bad} 组`);
 process.exitCode = bad ? 1 : 0;
