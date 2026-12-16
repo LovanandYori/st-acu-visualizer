@@ -16,7 +16,25 @@ SCRIPT = open(sys.argv[1], encoding='utf-8').read()
 JQUERY = open('/usr/share/javascript/jquery/jquery.min.js', encoding='utf-8').read()
 
 MOCK = r"""
-window.toastr = { info(){}, success(){}, error(m){ (window.__toastErr ||= []).push(m); }, warning(){} };
+// 假 toastr 照真酒馆的脾气来（V17.8.9）：酒馆 public/script.js 把 toastr 设成 escapeHtml:true，
+// toastr 会对「消息」和「标题」（第二个参数）调 .replace，不是字符串就抛 TypeError。
+// 以前这里什么参数都收，前端把选项对象写在第二个参数上（toastr.info('…', { timeOut })）测试全绿，
+// 真酒馆里那一行直接抛错、后面的代码全不执行（批量删除没反应就是这么来的）。
+// 用 getter/setter：后面的场景把 window.toastr.info 换成自己的记录函数时，参数检查仍然在。
+(() => {
+  const impl = { info(){}, success(){}, error(m){ (window.__toastErr ||= []).push(m); }, warning(){} };
+  const strict = {};
+  for (const k of Object.keys(impl)) Object.defineProperty(strict, k, {
+    get: () => function (message, title) {
+      for (const [what, v] of [['message', message], ['title', title]]) {
+        if (v && typeof v !== 'string') { (window.__toastMisuse ||= []).push(k + ':' + what); throw new TypeError('toastr.' + k + ': ' + what + '.replace is not a function'); }
+      }
+      return impl[k].apply(this, arguments);
+    },
+    set: (f) => { impl[k] = f; },
+  });
+  window.toastr = strict;
+})();
 const mk = (chat) => ({
   mate: { type: 'chatSheets', version: 1 },
   sheet_a: { name: '主角信息', orderNo: 0, content: [['row_id','姓名','等级'], ['1', chat === 'A' ? '张三' : '李四', '5']] },
@@ -965,6 +983,47 @@ window.__stChat = [{ is_user: false, mes: 'greeting' }, { is_user: true, mes: 'u
     d2 = dh()
     check('T25 embedded dashboard stays expanded on the next reply when storage is full', d0 == '0' and d1 == '1' and where == '3' and d2 == '1', f'{d0}->{d1}->(mes {where}) {d2}')
     check('T0 no page errors (dashboard collapse run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
+    # T26 (V17.8.9): 用户转来的反馈「只要一批量删就没反应。一个一个删可以，两个就不行了」，照对方的操作回放：
+    #     不进多选，点两张卡片的单元格 → 菜单里「删除整行」（卡片盖上「待删除」），再点一次导航栏的保存键。
+    #     旧代码在多于一行时先弹「正在删除 N 行」，选项对象写在了标题位上，真酒馆的 toastr 在这一行抛错，
+    #     后面一行都不删；只标一行时不弹这句，所以单删正常。假 toastr 现在照真酒馆的脾气抛错（见文件开头）。
+    b, pg, errs = boot(p, {'showDashboard': False}, post_mock=SLOW_DELETE)
+    pg.evaluate("() => { window.__info = []; window.__succ = []; window.toastr.info = m => window.__info.push(m); window.toastr.success = m => window.__succ.push(m); }")
+    open_tab(pg, '背包')
+    def mark(pg, title):
+        pg.evaluate("""t => { const c = [...document.querySelectorAll('#acu-data-area .acu-data-card')].find(c => c.querySelector('.acu-editable-title').textContent === t);
+            c.querySelector('.acu-cell').click(); }""", title)
+        pg.wait_for_timeout(150)
+        pg.evaluate("() => document.querySelector('.acu-cell-menu #act-delete').click()"); pg.wait_for_timeout(150)
+    mark(pg, '长剑'); mark(pg, '箭')
+    st0 = pg.evaluate("() => ({ badges: document.querySelectorAll('#acu-data-area .acu-badge-pending').length, save: document.querySelector('#acu-btn-refresh').classList.contains('acu-btn-save-mode') })")
+    pg.evaluate("() => document.querySelector('#acu-btn-refresh').click()")
+    pg.wait_for_timeout(900)
+    mid = pg.evaluate("() => { const b = document.querySelector('#acu-btn-refresh'); return { spin: !!b.querySelector('.fa-spinner'), title: b.title }; }")
+    pg.wait_for_timeout(1700)
+    st1 = pg.evaluate("""() => ({ deleted: window.__calls.filter(c => c[0] === 'deleteRow').map(c => c[3]), left: window.__data.sheet_b.content.slice(1).map(r => r[1]),
+        shown: [...document.querySelectorAll('#acu-data-area .acu-editable-title')].map(e => e.textContent), info: window.__info, succ: window.__succ,
+        save: document.querySelector('#acu-btn-refresh').classList.contains('acu-btn-save-mode'), misuse: window.__toastMisuse || [] })""")
+    check('T26 two rows marked from the cell menu: both carry the pending stamp and the nav button turns into save',
+          st0['badges'] == 2 and st0['save'], json.dumps(st0))
+    check('T26 one tap on save deletes exactly the two marked rows (the report: nothing happened with more than one row)',
+          sorted(st1['deleted']) == sorted(['长剑', '箭']) and st1['left'] == ['药水', '盾牌', '弓', '靴子'] and st1['shown'] == st1['left'] and not st1['save'],
+          json.dumps(st1, ensure_ascii=False))
+    check('T26 the batch says it is working and then that it is done',
+          any('正在删除 2 行' in m for m in st1['info']) and st1['succ'] == ['删除成功'] and not st1['misuse'], json.dumps([st1['info'], st1['succ'], st1['misuse']], ensure_ascii=False))
+    after = pg.evaluate("() => { const b = document.querySelector('#acu-btn-refresh'); return { spin: !!b.querySelector('.fa-spinner'), title: b.title }; }")
+    check('T26 while the batch runs the save button shows a spinner; afterwards it is the refresh button again',
+          mid['spin'] and '正在删除' in mid['title'] and not after['spin'] and after['title'] == '刷新数据', json.dumps([mid, after], ensure_ascii=False))
+    # 单删本来就是好的：确认没被改坏，也确认它不弹「正在删除 N 行」
+    pg.evaluate("() => { window.__info = []; window.__succ = []; }")
+    mark(pg, '弓')
+    pg.evaluate("() => document.querySelector('#acu-btn-refresh').click()")
+    pg.wait_for_timeout(1400)
+    st2 = pg.evaluate("() => ({ left: window.__data.sheet_b.content.slice(1).map(r => r[1]), info: window.__info, succ: window.__succ })")
+    check('T26 deleting a single row still works and shows no batch notice', st2['left'] == ['药水', '盾牌', '靴子'] and st2['info'] == [] and st2['succ'] == ['删除成功'], json.dumps(st2, ensure_ascii=False))
+    check('T0 no page errors (cell-menu batch delete run)', not errs, '; '.join(errs)[:200])
     b.close()
 
 print(f'\n{sum(results)}/{len(results)} passed')

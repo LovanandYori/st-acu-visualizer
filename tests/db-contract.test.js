@@ -206,7 +206,9 @@ if (DB_PATHS.length === 0) {
 
     section(`[D-7] ${name}：通知回调 meta.persisted 形状`);
     {
-      const hit = where(/persisted:\s*meta\?\.persisted\s*!==\s*false/m);
+      // 1.4.3 及以前写在对象字面量里（persisted: meta?.persisted !== false）；1.4.10 起先赋给局部变量
+      // （const persisted = meta?.persisted !== false）再传给回调，归一成布尔这件事没变，两种写法都认。
+      const hit = where(/persisted\s*[:=]\s*meta\?\.persisted\s*!==\s*false/m);
       ok(!!hit, '回调侧把 persisted 归一为布尔', hit || ''); note(hit);
     }
 

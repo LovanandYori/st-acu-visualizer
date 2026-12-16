@@ -2,7 +2,7 @@
     'use strict';
     
     const SCRIPT_ID = 'acu_visualizer_ui_v20_pagination';
-    const EXT_VERSION = '17.8.8'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
+    const EXT_VERSION = '17.8.9'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
     const STORAGE_KEY_TABLE_ORDER = 'acu_table_order';
     const STORAGE_KEY_ACTION_ORDER = 'acu_action_order';
     const STORAGE_KEY_ACTIVE_TAB = 'acu_active_tab';
@@ -260,11 +260,11 @@
             // 表格变了（填表结束 / 追平 / 手改）：重新看一眼还有没有漏填的表
             scheduleOverdueCheck(800);
             if (hadRowIntent && window.toastr) {
-                window.toastr.info('数据已更新，待删除/选中标记已清除，请重新选择。', { timeOut: 3000 });
+                window.toastr.info('数据已更新，待删除/选中标记已清除，请重新选择。', '', { timeOut: 3000 });
             }
             if (notPersisted && window.toastr && Date.now() - lastUnpersistedToastTs > 5000) {
                 lastUnpersistedToastTs = Date.now();
-                window.toastr.warning('已刷新为运行时数据（未保存到聊天，重载页面后会消失）。', { timeOut: 4000 });
+                window.toastr.warning('已刷新为运行时数据（未保存到聊天，重载页面后会消失）。', '', { timeOut: 4000 });
             }
         }
     };
@@ -463,7 +463,11 @@
         const { $ } = getCore();
         const $refreshBtn = $('#acu-btn-refresh, #acu-btn-refresh-emb');
         if (!$refreshBtn.length) return;
-        if (pendingDeletes.size > 0) {
+        if (bulkOpActive) {
+            // 批量删进行中：数据库每删一行要等近 1 秒，删十行就是十来秒。提示气泡两三秒就没了，
+            // 按钮换成转圈，让人看得出还在删（期间面板被别的事件重绘，这里也会重新画成转圈）
+            $refreshBtn.html('<i class="fa-solid fa-spinner fa-spin"></i>').addClass('acu-btn-save-mode').attr('title', '正在删除，请稍候…');
+        } else if (pendingDeletes.size > 0) {
             $refreshBtn.html('<i class="fa-solid fa-save"></i>').addClass('acu-btn-save-mode').attr('title', '保存删除');
         } else {
             $refreshBtn.html('<i class="fa-solid fa-sync-alt"></i>').removeClass('acu-btn-save-mode').attr('title', '刷新数据');
@@ -582,7 +586,8 @@
         configCache = persisted ? null : merged;
         if (!persisted && !configWriteWarned) {
             configWriteWarned = true;
-            if (window.toastr) window.toastr.warning('浏览器本地存储已满，设置没能保存：这次打开页面期间仍然有效，刷新后会恢复原样。可以清理一下浏览器里其他脚本/扩展占用的存储再试。', { timeOut: 8000 });
+            // 提示弹不出来也要把下面的样式应用完、把结果返回给调用方
+            try { if (window.toastr) window.toastr.warning('浏览器本地存储已满，设置没能保存：这次打开页面期间仍然有效，刷新后会恢复原样。可以清理一下浏览器里其他脚本/扩展占用的存储再试。', '', { timeOut: 8000 }); } catch (toastErr) { console.warn('[ACU-UI] 提示没弹出来:', toastErr); }
         }
         applyConfigStyles(merged);
         return persisted;
@@ -3132,7 +3137,7 @@ ${allTableNames.map(tName => {
             removeFloatBall();
             saveConfig({ floatBall: checked });
             renderInterface(false);
-            if (window.toastr) window.toastr.info(checked ? '已切换为悬浮球形态：点屏幕边上的小球展开，可拖动换位置。' : '已切换为默认形态，前端回到原来的位置。', { timeOut: 3000 });
+            if (window.toastr) window.toastr.info(checked ? '已切换为悬浮球形态：点屏幕边上的小球展开，可拖动换位置。' : '已切换为默认形态，前端回到原来的位置。', '', { timeOut: 3000 });
         });
         dialog.find('#cfg-tt-panel-mode').on('change', function() { saveConfig({ ttPanelMode: $(this).val() }); renderInterface(false); });
         dialog.find('#cfg-font-family').on('change', function() { saveConfig({ fontFamily: $(this).val() }); });
@@ -3246,7 +3251,7 @@ ${allTableNames.map(tName => {
                 const noRows = checked && !auditTableRows(cachedTableData).rows;
                 window.toastr.info(checked
                     ? (noRows ? `已开启手动编辑${tail}。表格目前都还没有数据行：打开某张表，点「新增一行」后再点单元格修改。` : `已开启手动编辑${tail}：点表格里的单元格即可修改。`)
-                    : `已切换为只读${tail}：面板仅可查看，不能修改表格。`, { timeOut: noRows ? 5000 : 2500 });
+                    : `已切换为只读${tail}：面板仅可查看，不能修改表格。`, '', { timeOut: noRows ? 5000 : 2500 });
             }
         });
         
@@ -4196,7 +4201,7 @@ ${allTableNames.map(tName => {
             e.stopPropagation();
             // 从实时 DOM 读（原地更新路径不重绑本 handler，闭包 info 会过期）
             const text = $container.find('.acu-replaced-text').text();
-            const done = () => { if (window.toastr) toastr.success('已复制替换前原文。', { timeOut: 1500 }); };
+            const done = () => { if (window.toastr) toastr.success('已复制替换前原文。', '', { timeOut: 1500 }); };
             const fallback = () => {
                 try {
                     const ta = document.createElement('textarea');
@@ -4207,7 +4212,7 @@ ${allTableNames.map(tName => {
                     document.body.removeChild(ta);
                     done();
                 } catch (_) {
-                    if (window.toastr) toastr.error('复制失败，请手动选择文本复制。', { timeOut: 2000 });
+                    if (window.toastr) toastr.error('复制失败，请手动选择文本复制。', '', { timeOut: 2000 });
                 }
             };
             try {
@@ -6284,7 +6289,7 @@ const checkRowChanged = (realIdx, row) => {
                 // 用户很容易再点。两轮各按自己记下的行号删，后一轮会删到没勾选的行（V17.8.6 复现并修复）。
                 // 刷新也一并挡住：循环中途重拉会拿到删到一半的数据。
                 if (bulkOpActive) {
-                    if (window.toastr) window.toastr.info('正在删除，请稍候…', { timeOut: 1500 });
+                    if (window.toastr) window.toastr.info('正在删除，请稍候…', '', { timeOut: 1500 });
                     return;
                 }
                 if (pendingDeletes.size > 0) {
@@ -6348,8 +6353,10 @@ const checkRowChanged = (realIdx, row) => {
                     // 该中间态一旦被写路径回灌就是 data_replace 冲突源（DB 作者指出的高危模式）。
                     // 循环结束统一全量重拉刷新，挂起期间到达的通知视作已覆盖。
                     const totalRows = Object.keys(group).reduce((n, t) => n + group[t].length, 0);
-                    if (totalRows > 1 && window.toastr) window.toastr.info(`正在删除 ${totalRows} 行，请稍候…`, { timeOut: 2500 });
+                    // 这句提示排在删除前面：它抛错的话后面一行都不删（V17.8.6–V17.8.8 在真酒馆里就是这样「没反应」的），所以包起来
+                    try { if (totalRows > 1 && window.toastr) window.toastr.info(`正在删除 ${totalRows} 行，请稍候…`, '', { timeOut: 2500 }); } catch (toastErr) { console.warn('[ACU-UI] 提示没弹出来:', toastErr); }
                     bulkOpActive = true;
+                    try { updateDynamicActionButton(); } catch (_) {}
                     try {
                         for (const t in group) {
                             const rows = group[t].sort((a,b) => b - a);
@@ -6375,11 +6382,15 @@ const checkRowChanged = (realIdx, row) => {
                     pendingDeleteRowIds.clear();
                     isMultiSelectMode = false;
                     selectedRows.clear();
-                    if (window.toastr) {
-                        if (abortedRows > 0) window.toastr.warning(`删除中途切换了聊天，剩下的 ${abortedRows} 行没有删除。`);
-                        else if (failedRows === 0) window.toastr.success('删除成功');
-                        else window.toastr.warning(`删除部分完成：${failedRows} 行失败（${failedTableNames.join('、') || '未知表'}），请检查数据库状态。`);
-                    }
+                    try { updateDynamicActionButton(); } catch (_) {}
+                    // 行已经删了（不可恢复）：提示气泡万一抛错，也不能挡住后面的重拉和重绘，否则面板停在删除前的样子
+                    try {
+                        if (window.toastr) {
+                            if (abortedRows > 0) window.toastr.warning(`删除中途切换了聊天，剩下的 ${abortedRows} 行没有删除。`);
+                            else if (failedRows === 0) window.toastr.success('删除成功');
+                            else window.toastr.warning(`删除部分完成：${failedRows} 行失败（${failedTableNames.join('、') || '未知表'}），请检查数据库状态。`);
+                        }
+                    } catch (toastErr) { console.warn('[ACU-UI] 删除结果提示没弹出来:', toastErr); }
                     cachedTableData = null;
                     lastRawTableRef = null;
                     lastTableSetFingerprint = '';
@@ -6456,7 +6467,8 @@ const checkRowChanged = (realIdx, row) => {
             e.preventDefault(); e.stopPropagation();
             if (isEditingOrder) return;
             // 手机上没有悬停，看不到是哪几张表：亮着的时候点一下，先说一声
-            if (overdueList.length > 0 && window.toastr) window.toastr.info(overdueSummaryText(), { timeOut: 4000 });
+            // 同上：这句排在追平前面，提示弹不出来也要照常去追平
+            try { if (overdueList.length > 0 && window.toastr) window.toastr.info(overdueSummaryText(), '', { timeOut: 4000 }); } catch (toastErr) { console.warn('[ACU-UI] 提示没弹出来:', toastErr); }
             // 点了就先停掉呼吸；过几秒重新算（没追平、或在确认框里点了取消，会再亮起来）
             resetOverdueHint(3000);
             const core = getCore();
@@ -6585,7 +6597,7 @@ const checkRowChanged = (realIdx, row) => {
 
             // 1) 切到填表工作台页（侧边栏 button[data-page-id="form-fill"] 触发 setActivePage）
             if (!okNav) {
-                if (window.toastr) window.toastr.info('已打开数据库工作台，请在「填表工作台」页点「一键追平」按钮。', { timeOut: 3500 });
+                if (window.toastr) window.toastr.info('已打开数据库工作台，请在「填表工作台」页点「一键追平」按钮。', '', { timeOut: 3500 });
                 return;
             }
             // 给 form-fill 页 mount + 选择器渲染留时间
@@ -6602,7 +6614,7 @@ const checkRowChanged = (realIdx, row) => {
             //    追平按钮文案在忙时显示「追平中...」，此时 disabled，需等到非忙态可点。
             const okCatch = await waitAndClick((rt) => findButtonByExactText(rt, CATCHUP_LABELS, ['执行手动填表']), 30, true);
             if (okCatch) {
-                if (window.toastr) window.toastr.info('已在数据库工作台全选表格并点了追平，请在弹出的确认框里确认。', { timeOut: 3000 });
+                if (window.toastr) window.toastr.info('已在数据库工作台全选表格并点了追平，请在弹出的确认框里确认。', '', { timeOut: 3000 });
                 // 追平（runManualCatchUp）成功**不触发** _notifyTableUpdate / _notifyTableFillStart，
                 // 前端拿不到任何刷新信号 → 选项表/表格停在旧数据。这里启动追平完成检测轮询：
                 // 每 1.5s 轻量指纹比对 DB 数据，连续 3 次稳定判定追平结束，随后强制重拉+重渲染。
@@ -6633,7 +6645,7 @@ const checkRowChanged = (realIdx, row) => {
                     selectedRows.clear();
                     try { const d = getTableData(true); if (d) saveSnapshot(d); } catch (e) { console.error('[ACU] 追平结束重拉失败:', e); }
                     try { renderInterface(true); } catch (e) { console.error('[ACU] 追平结束刷新失败:', e); }
-                    if (window.toastr) window.toastr.success(saved ? '追平完成，数据已刷新。' : '追平结束，数据已刷新。', { timeOut: 2500 });
+                    if (window.toastr) window.toastr.success(saved ? '追平完成，数据已刷新。' : '追平结束，数据已刷新。', '', { timeOut: 2500 });
                 };
                 // 连点保护：新点击先停掉旧轮询;同时停填表轮询(双向互斥,防 1.5s+2s 叠加重建)
                 stopCatchupPoll();
@@ -6681,7 +6693,7 @@ const checkRowChanged = (realIdx, row) => {
                 if (catchupFallbackTimer) clearTimeout(catchupFallbackTimer);
                 catchupFallbackTimer = setTimeout(() => { finishCatchup(false); }, CATCHUP_MAX_MS + 2000);
             } else {
-                if (window.toastr) window.toastr.warning('未找到追平按钮，请在「填表工作台」页手动点击「一键追平」按钮。', { timeOut: 3500 });
+                if (window.toastr) window.toastr.warning('未找到追平按钮，请在「填表工作台」页手动点击「一键追平」按钮。', '', { timeOut: 3500 });
             }
         });
 

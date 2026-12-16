@@ -258,6 +258,14 @@ INJECTIONS = [
      '                    ball.title = overdueBallBaseTitle;', '', 1),
     ('漏填：结果不画到按钮上',
      '            $btn.toggleClass(OVERDUE_BREATH_CLASS, on);', '', 1),
+    ('提示气泡：批量删的「正在删除 N 行」把选项对象写回标题位（= V17.8.6–V17.8.8：真酒馆里抛错，一行都不删）',
+     "window.toastr.info(`正在删除 ${totalRows} 行，请稍候…`, '', { timeOut: 2500 })",
+     "window.toastr.info(`正在删除 ${totalRows} 行，请稍候…`, { timeOut: 2500 })", 1),
+    ('提示气泡：点亮着的 ⚡ 时那句话把选项对象写回标题位（= V17.8.7–V17.8.8：真酒馆里点了没反应）',
+     "window.toastr.info(overdueSummaryText(), '', { timeOut: 4000 })",
+     "window.toastr.info(overdueSummaryText(), { timeOut: 4000 })", 1),
+    ('提示气泡：存储满的警告把选项对象写回标题位（= V17.8.2–V17.8.8：真酒馆里第一次改设置中断）',
+     "再试。', '', { timeOut: 8000 })", "再试。', { timeOut: 8000 })", 1),
 ]
 
 
