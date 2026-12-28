@@ -87,7 +87,7 @@ SillyTavern 的「SP·数据库」可视化前端扩展。在聊天区渲染数�
 - 四改：Crino（原仓库 [shuiyue-cmyk/st-acu-visualizer](https://github.com/shuiyue-cmyk/st-acu-visualizer)，V16.4 ~ V17.7.5）
 - 现维护（本 fork，ST 酒馆侧）：LovanandYori
 - 思路借鉴：九颜、Zaria
-- 漏填提醒（V17.8.7）、备份与同步（V17.8.10）源自 弦九 制作的两个独立脚本「可视化DLC」「可视化DLC · 配置导出与导入」
+- 漏填提醒（V17.8.7）、备份与同步（V17.8.10）、角色卡分表开关（V17.9.1）源自 弦九 制作的三个独立脚本「可视化DLC」「可视化DLC · 配置导出与导入」「数据库·角色卡分表快捷开关」
 
 ### 测试
 

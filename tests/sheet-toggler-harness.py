@@ -4,7 +4,7 @@
 
 数据库用的是它仓库根目录里的发布文件（不进本仓库），模板导入、隐藏 / 恢复表、按表名重编 key
 都是数据库自己的代码在跑；假的只有酒馆这一层（SillyTavern / TavernHelper / toastr / 世界书）。
-依据：原来的独立脚本（Gemini Custom Helper）在同一批场景（那时面板由脚本自己的入口打开）下 43 项挂 23 项。
+依据：弦九 原来的独立脚本在同一批场景（那时面板由脚本自己的入口打开）下 43 项挂 23 项。
 """
 import sys, json
 from playwright.sync_api import sync_playwright
