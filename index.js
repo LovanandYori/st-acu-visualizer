@@ -2,7 +2,7 @@
     'use strict';
     
     const SCRIPT_ID = 'acu_visualizer_ui_v20_pagination';
-    const EXT_VERSION = '17.9.1'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
+    const EXT_VERSION = '17.9.2'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
     const STORAGE_KEY_TABLE_ORDER = 'acu_table_order';
     const STORAGE_KEY_ACTION_ORDER = 'acu_action_order';
     const STORAGE_KEY_ACTIVE_TAB = 'acu_active_tab';
@@ -2137,10 +2137,10 @@
                 .acu-st-title { font-size: 15px; font-weight: bold; margin-bottom: 4px; overflow-wrap: anywhere; }
                 .acu-st-sub { font-size: 12px; line-height: 1.55; color: var(--acu-text-sub); overflow-wrap: anywhere; }
                 .acu-st-close { flex: 0 0 auto; width: 36px; height: 36px; margin: -6px -8px 0 0; background: transparent; border: none; color: var(--acu-text-sub); font-size: 16px; cursor: pointer; }
-                .acu-st-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 12px; border-bottom: 1px solid var(--acu-border); }
+                .acu-st-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 12px; }
                 .acu-st-chip { padding: 7px 12px; border: 1px solid var(--acu-border); border-radius: 8px; background: var(--acu-btn-bg); color: var(--acu-text-main); font-size: 12px; cursor: pointer; }
                 .acu-st-chip:hover, .acu-st-freeze-btn:hover { background: var(--acu-btn-hover); }
-                .acu-st-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; }
+                .acu-st-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; border-top: 1px solid var(--acu-border); }
                 .acu-st-warn { margin-top: 12px; padding: 9px 12px; border: 1px solid #d98a1f; border-radius: 8px; font-size: 12px; line-height: 1.55; }
                 .acu-st-row { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--acu-border); cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
                 .acu-st-row:last-child { border-bottom: none; }
@@ -7910,9 +7910,6 @@ const checkRowChanged = (realIdx, row) => {
     const CARD_SHEET_AUTO_DELAY_MS = 900;
     const CARD_SHEET_AUTO_RETRY_MS = 3000;
     const CARD_SHEET_AUTO_MAX_TRIES = 40;     // 数据库在填第一轮表时会一直忙，约两分钟内补上
-    // 预设按表名认。同一张表在不同模板里叫法不同（「主角信息」/「主角信息表」），比较前去掉结尾的「表」
-    const CARD_SHEET_STORY = [['全局数据'], ['主角信息'], ['重要角色', '重要人物'], ['纪要']];
-    const CARD_SHEET_CORE = [...CARD_SHEET_STORY, ['主角技能', '技能']];
     const CARD_SHEET_STATE_TEXT = { on: '启用', freeze: '停更，数据保留', off: '已关闭' };
 
     const cardSheetToast = (type, msg, timeOut = 3500) => {
@@ -8222,7 +8219,6 @@ const checkRowChanged = (realIdx, row) => {
         const saved = savedCardStates(card.key, sheets);
         const config = getConfig();
         const ownNames = view.own.map(s => `「${s.name}」`).join('');
-        const chip = (act, text) => `<button type="button" class="acu-st-chip" data-act="${act}">${text}</button>`;
 
         $('.acu-edit-overlay').remove();
         const dialog = $(`
@@ -8235,9 +8231,7 @@ const checkRowChanged = (realIdx, row) => {
                         </div>
                         <button type="button" class="acu-st-close" title="关闭" aria-label="关闭"><i class="fa-solid fa-times"></i></button>
                     </div>
-                    <div class="acu-st-chips">
-                        ${chip('all', '全部开启')}${chip('core', '核心表（含技能）')}${chip('story', '纯剧情表')}${saved && !sameSheetStates(sheets, saved, states) ? chip('saved', '套用这张卡上次的') : ''}
-                    </div>
+                    ${saved && !sameSheetStates(sheets, saved, states) ? `<div class="acu-st-chips"><button type="button" class="acu-st-chip" data-act="saved">套用这张卡上次的</button></div>` : ''}
                     <div class="acu-st-body"><div class="acu-st-warn" style="display:none"></div><div class="acu-st-list"></div></div>
                     <div class="acu-st-foot">
                         <label class="acu-st-auto"><input type="checkbox" ${getCardSheetPlans().autoApplyOnNewChat ? 'checked' : ''}><span>这张卡开新聊天时自动套用</span></label>
@@ -8290,26 +8284,7 @@ const checkRowChanged = (realIdx, row) => {
             render();
             commit();
         };
-        const usePreset = (groups) => {
-            const base = (g) => g.canon.replace(/表$/, '');
-            const missing = groups.filter(names => !sheets.some(g => names.includes(base(g))));
-            if (missing.length === groups.length) { cardSheetToast('warning', '这份模板里没有认得出来的表，请手动勾选。'); return; }
-            const next = {};
-            sheets.forEach((g) => {
-                const keep = groups.some(names => names.includes(base(g)));
-                next[g.key] = !keep ? 'off' : (states[g.key] === 'off' ? defaultSheetState(g) : states[g.key]);
-            });
-            if (missing.length) cardSheetToast('info', `这份模板里没找到：${missing.map(n => n[0]).join('、')}。其余的已经开好。`, 4500);
-            change(next);
-        };
-
-        dialog.find('.acu-st-chips').on('click', '[data-act]', function() {
-            const act = this.getAttribute('data-act');
-            if (act === 'core') usePreset(CARD_SHEET_CORE);
-            else if (act === 'story') usePreset(CARD_SHEET_STORY);
-            else if (act === 'saved') change({ ...saved });
-            else change(Object.fromEntries(sheets.map(g => [g.key, defaultSheetState(g)])));
-        });
+        dialog.find('[data-act="saved"]').on('click', () => change({ ...saved }));
         dialog.find('.acu-st-list').on('click', '.acu-st-row', function(e) {
             const g = sheets[Number(this.getAttribute('data-i'))], st = states[g.key];
             const next = $(e.target).closest('.acu-st-freeze-btn').length ? (st === 'freeze' ? 'on' : 'freeze') : (st === 'off' ? defaultSheetState(g) : 'off');

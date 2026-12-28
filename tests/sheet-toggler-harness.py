@@ -62,7 +62,6 @@ window.__live = name => sheets(api().exportTableAsJson()).find(s => s.name === n
 window.__row = name => [...document.querySelectorAll('.acu-st-row')].find(r => r.querySelector('.acu-st-row-name span')?.textContent === name);
 window.__state = name => (window.__row(name)?.className.match(/is-(\w+)/) || [])[1];
 window.__status = () => document.querySelector('.acu-st-status')?.textContent || '';
-window.__preset = t => [...document.querySelectorAll('.acu-st-chip')].find(b => b.textContent.includes(t)).click();
 window.__freeze = name => window.__row(name).querySelector('.acu-st-freeze-btn').click();
 window.__mem = () => JSON.parse(localStorage.getItem('acu_card_sheet_toggler_v1') || '{"cards":{}}');
 // 改「当前聊天」的模板 / 换「全局」模板，都走数据库自己的接口
@@ -140,21 +139,31 @@ def scenario(f):
 
 @scenario
 def S1(p):
-    """预设按钮在数据库默认模板上要保住主角信息表"""
+    """没有批量快捷按钮（V17.9.2 去掉）；关几张再逐张开回来，顺序和全局一致；上次的方案能套回来"""
     b, pg = boot(p)
     panel(pg)
-    pg.evaluate("() => window.__preset('核心')")
+    chips = "() => [...document.querySelectorAll('.acu-st-chip')].map(b => b.textContent)"
+    c = pg.evaluate(chips)
+    check('S1a 面板上只剩「重新同步」一个按钮', c == ['按全局模板重新同步'], c)
+    for n in ('主角信息表', '纪要表', '全局数据表'):
+        click(pg, n)
+        settle(pg)
+    for n in ('纪要表', '全局数据表', '主角信息表'):
+        click(pg, n)
+        settle(pg)
+    n = pg.evaluate("() => window.__names()")
+    check('S1b 全部开回来：八张、顺序和全局一致', n == ALL8, n)
+    # 在一个聊天里关掉选项表，再去这张卡的老聊天：出现「套用这张卡上次的」
+    click(pg, '选项表')
+    settle(pg)
+    pg.evaluate("() => { const g = () => window.__greet('阿离')[0]; return window.__open('old', [g(), g(), g()]); }")
+    pg.wait_for_timeout(2500)
+    panel(pg)
+    c = pg.evaluate(chips)
+    pg.evaluate("() => document.querySelector('[data-act=saved]')?.click()")
     settle(pg)
     n = pg.evaluate("() => window.__names()")
-    check('S1a 核心预设：全局 / 主角信息 / 重要角色 / 技能 / 纪要 五张都在，别的关掉', sorted(n) == sorted(['全局数据表', '主角信息表', '重要角色表', '主角技能表', '纪要表']), n)
-    pg.evaluate("() => window.__preset('纯剧情')")
-    settle(pg)
-    n = pg.evaluate("() => window.__names()")
-    check('S1b 纯剧情预设：四张', sorted(n) == sorted(['全局数据表', '主角信息表', '重要角色表', '纪要表']), n)
-    pg.evaluate("() => window.__preset('全部开启')")
-    settle(pg)
-    n = pg.evaluate("() => window.__names()")
-    check('S1c 全部开启：八张、顺序和全局一致', n == ALL8, n)
+    check('S1c 老聊天里能套用这张卡上次的方案', '套用这张卡上次的' in c and n == [x for x in ALL8 if x != '选项表'], [c, n])
     check('S1d 没有页面报错', not pg.errs, pg.errs)
     b.close()
 
@@ -281,10 +290,10 @@ def S7(p):
     panel(pg)
     click(pg, '选项表')
     settle(pg)
-    pg.evaluate("() => window.__preset('全部开启')")
+    click(pg, '选项表')
     settle(pg)
     r = pg.evaluate("() => [window.__state('任务与事件表'), window.__sheet('任务与事件表').updateConfig.updateFrequency, Object.keys(window.__mem().cards).length]")
-    check('S7a 「全部开启（同全局）」后仍显示停更，且等于默认、不留记忆', r == ['freeze', 0, 0], r)
+    check('S7a 都开回来后，它仍显示停更，且等于默认、不留记忆', r == ['freeze', 0, 0], r)
     pg.evaluate("() => window.__freeze('任务与事件表')")
     settle(pg)
     r = pg.evaluate("() => [window.__state('任务与事件表'), window.__sheet('任务与事件表').updateConfig.updateFrequency]")
