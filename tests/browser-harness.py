@@ -1026,4 +1026,134 @@ window.__stChat = [{ is_user: false, mes: 'greeting' }, { is_user: true, mes: 'u
     check('T0 no page errors (cell-menu batch delete run)', not errs, '; '.join(errs)[:200])
     b.close()
 
+    # T27 (V17.8.10): 备份与同步（用户建议：自建云酒馆，换设备后前端设置不同步；做法源自 弦九 的「可视化DLC · 配置导出与导入」）。
+    #     假酒馆补上 extensionSettings / saveSettingsDebounced，以及 /api/settings/get；window.__server 是「服务器上的 settings.json」。
+    #     每次 boot 是一个全新的浏览器 = 一台新设备。
+    def tavern(server_ext='{}', loaded_ext=None):
+        return """() => {
+            window.__server = %s; const ext = %s; window.__ext = ext; window.__saves = 0; window.__say = [];
+            const old = window.SillyTavern.getContext;
+            window.SillyTavern.getContext = () => ({ ...old(), extensionSettings: ext, getRequestHeaders: () => ({ 'X-CSRF-Token': 't' }),
+                saveSettingsDebounced: () => { window.__saves++; window.__server = JSON.parse(JSON.stringify(ext)); } });
+            window.fetch = async (url) => { if (url !== '/api/settings/get') throw new Error('unexpected ' + url);
+                return { ok: true, json: async () => ({ settings: JSON.stringify({ extension_settings: window.__server }) }) }; };
+            for (const k of ['info', 'success', 'warning', 'error']) window.toastr[k] = m => window.__say.push(m);
+        }""" % (server_ext, loaded_ext if loaded_ext is not None else server_ext)
+    def open_backup(pg):
+        pg.evaluate("() => document.querySelector('#acu-btn-settings').click()"); pg.wait_for_timeout(250)
+        pg.evaluate("() => document.querySelector('[data-target=\"sec-backup\"]').click()"); pg.wait_for_timeout(300)
+    ui = "() => JSON.parse(localStorage.getItem('acu_ui_config_v18') || 'null')"
+    theme = "() => (document.querySelector('.acu-wrapper')?.className.match(/acu-theme-([a-z-]+)/) || [])[1]"
+    backup_state = """() => { const s = document.querySelector('.acu-edit-overlay #sec-backup'); return { shown: !!s && getComputedStyle(s).display !== 'none', on: !!document.querySelector('#cfg-sync')?.checked,
+        pull: !!document.querySelector('#btn-sync-pull'), restore: !!document.querySelector('#btn-sync-restore'), dialogs: document.querySelectorAll('.acu-edit-overlay').length, theme: document.querySelector('#cfg-theme')?.value }; }"""
+
+    # (a) 电脑打开开关，改设置自动存
+    b, pg, errs = boot(p, {'theme': 'sakura', 'showDashboard': False}, pre=tavern())
+    open_backup(pg)
+    pg.evaluate("() => document.querySelector('#cfg-sync').click()"); pg.wait_for_timeout(400)
+    st = pg.evaluate(backup_state); n1 = pg.evaluate("() => window.__saves")
+    pg.evaluate("() => { const s = document.querySelector('#cfg-theme'); s.value = 'forest'; jQuery(s).trigger('change'); document.querySelector('.acu-step-btn.plus[data-key=\"fontSize\"]').click(); }")
+    pg.wait_for_timeout(1100)
+    srv = pg.evaluate("() => window.__server"); rec = srv.get('st_acu_visualizer_settings') or {}
+    check('T27 switch on: stored in the tavern settings, dialog reopens on the same section with the switch on',
+          st['shown'] and st['on'] and st['pull'] and not st['restore'] and st['dialogs'] == 1 and n1 == 1, json.dumps([st, n1]))
+    check('T27 later changes are saved by themselves, once for a burst', pg.evaluate("() => window.__saves") == 2 and rec.get('storage', {}).get('acu_ui_config_v18', {}).get('theme') == 'forest'
+          and rec['storage']['acu_ui_config_v18'].get('fontSize') == 14, json.dumps(rec.get('storage', {}).get('acu_ui_config_v18')))
+    check('T0 no page errors (sync: first device)', not errs, '; '.join(errs)[:200])
+    b.close()
+    SERVER = json.dumps(srv, ensure_ascii=False)
+
+    # (b) 手机（全新的浏览器，设置不一样）打开同一个酒馆：第一眼就是电脑那一份；可以换回来
+    b, pg, errs = boot(p, {'theme': 'modern', 'floatBall': True, 'showDashboard': False}, pre=tavern(SERVER), viewport={'width': 390, 'height': 844})
+    got = [pg.evaluate(theme), pg.evaluate("() => !!document.getElementById('acu-float-ball')"), pg.evaluate("() => window.__saves"), pg.evaluate("() => window.__say.join('|')")]
+    check('T27 another device opens the tavern: same settings from the first render, nothing written back', got[0] == 'forest' and got[1] is False and got[2] == 0 and '换回' in got[3], json.dumps(got, ensure_ascii=False))
+    open_backup(pg); st = pg.evaluate(backup_state)
+    over = pg.evaluate("() => { const c = document.querySelector('.acu-edit-overlay .acu-settings-content'); return c.scrollWidth > c.clientWidth + 1; }")
+    check('T27 phone: switch shows on, "换回" offered, section fits the width', st['on'] and st['restore'] and not over, json.dumps([st, over]))
+    pg.evaluate("() => document.querySelector('#btn-sync-restore').click()"); pg.wait_for_timeout(1200)
+    st = pg.evaluate(backup_state)
+    check('T27 restore brings back this device\'s own settings (including the floating ball) and says others follow',
+          st['theme'] == 'modern' and pg.evaluate("() => !!document.getElementById('acu-float-ball')") and not st['restore']
+          and '别的设备也会跟着变' in pg.evaluate("() => window.__say.join('|')") and pg.evaluate("() => window.__server.st_acu_visualizer_settings.storage.acu_ui_config_v18.theme") == 'modern', json.dumps(st))
+    check('T0 no page errors (sync: second device)', not errs, '; '.join(errs)[:200])
+    b.close()
+
+    # (c) 页面早就开着（内存里还不知道别的设备开过）：这时去打开开关，用酒馆里那份，不能拿本机的盖掉
+    b, pg, errs = boot(p, {'theme': 'modern', 'showDashboard': False}, pre=tavern(SERVER, '{}'))
+    open_backup(pg)
+    pg.evaluate("() => document.querySelector('#cfg-sync').click()"); pg.wait_for_timeout(500)
+    st = pg.evaluate(backup_state)
+    check('T27 switching on from a stale page adopts what another device already saved', st['on'] and st['theme'] == 'forest' and st['restore'] and pg.evaluate("() => window.__saves") == 0, json.dumps(st))
+    # 电脑又改了，手机这页一直没刷新：点「现在就从酒馆取最新的」
+    pg.evaluate("() => { const r = window.__server.st_acu_visualizer_settings; r.at += 1000; r.storage.acu_ui_config_v18.theme = 'dark'; document.querySelector('#btn-sync-pull').click(); }"); pg.wait_for_timeout(500)
+    st = pg.evaluate(backup_state)
+    check('T27 "取最新的" picks up the change without reloading', st['theme'] == 'dark' and pg.evaluate(theme) == 'dark', json.dumps(st))
+    # 服务器上的被旧页面盖回去了：再点一次应当把本机更新的那份补存
+    pg.evaluate("() => { window.__server = {}; document.querySelector('#btn-sync-pull').click(); }"); pg.wait_for_timeout(400)
+    check('T27 record wiped on the server: the same button puts it back', pg.evaluate("() => window.__server.st_acu_visualizer_settings?.storage.acu_ui_config_v18.theme") == 'dark')
+    pg.evaluate("() => document.querySelector('#cfg-sync').click()"); pg.wait_for_timeout(400)
+    st = pg.evaluate(backup_state); s0 = pg.evaluate("() => window.__saves")
+    pg.evaluate("() => { const s = document.querySelector('#cfg-theme'); s.value = 'sky'; jQuery(s).trigger('change'); }"); pg.wait_for_timeout(1100)
+    check('T27 switched off: changes stay on this device', not st['on'] and pg.evaluate("() => window.__server.st_acu_visualizer_settings.on") is False and pg.evaluate("() => window.__saves") == s0 and pg.evaluate(ui)['theme'] == 'sky', json.dumps(st))
+    check('T0 no page errors (sync: stale page)', not errs, '; '.join(errs)[:200])
+    b.close()
+
+    # (d) 导出文件：开着的表格不会被这次点击收起来；(e) 导入文件 / 粘贴导入
+    b, pg, errs = boot(p, {'theme': 'sakura', 'floatBall': False, 'showDashboard': False, 'allowTableEdit': False}, pre=tavern())
+    open_tab(pg, '背包'); open_backup(pg)
+    with pg.expect_download() as dl: pg.click('#btn-cfg-export')
+    exported = open(dl.value.path(), encoding='utf-8').read(); data = json.loads(exported)
+    check('T27 export downloads a json in the DLC format and leaves the open table alone', data['format'] == 'st-acu-visualizer-config' and data['storage']['acu_ui_config_v18']['theme'] == 'sakura'
+          and dl.value.suggested_filename.endswith('.json') and pg.evaluate("() => !!document.querySelector('#acu-data-area.visible')"), dl.value.suggested_filename)
+    data['storage']['acu_ui_config_v18'].update({'floatBall': True, 'allowTableEdit': True, 'fontSize': 17,
+        'highlightColor': '#"><img src=x onerror="window.__pwned=1">', 'titleColor': '#"><img src=x onerror="window.__pwned=1">'})
+    data['storage']['acu_table_heights'] = {'背包': '300px"><img src=x onerror="window.__pwned=1">'}
+    pg.set_input_files('#cfg-file-input', files=[{'name': 'x.json', 'mimeType': 'application/json', 'buffer': json.dumps(data, ensure_ascii=False).encode('utf-8')}])
+    pg.wait_for_timeout(700)
+    st = pg.evaluate(backup_state); cfg = pg.evaluate(ui)
+    check('T27 import file: applies at once, dialog shows the new values, edit switch stays off and says so',
+          st['shown'] and st['dialogs'] == 1 and pg.evaluate("() => !!document.getElementById('acu-float-ball')") and pg.evaluate("() => document.querySelector('#val-fontSize').textContent") == '17'
+          and cfg['allowTableEdit'] is False and '没有跟着打开' in pg.evaluate("() => window.__say.join('|')"), json.dumps([st, cfg.get('fontSize')]))
+    check('T27 a doctored file cannot smuggle markup into the page', pg.evaluate("() => window.__pwned") is None and 'highlightColor' not in cfg and pg.evaluate("() => localStorage.getItem('acu_table_heights')") == '{}', json.dumps(cfg.get('highlightColor')))
+    pg.evaluate("() => document.querySelector('#btn-cfg-paste').click()"); pg.wait_for_timeout(100)
+    pg.fill('#cfg-paste-input', 'not json'); pg.click('#btn-cfg-paste-apply'); pg.wait_for_timeout(200)
+    kept = pg.evaluate("() => document.querySelector('#cfg-paste-input').value")
+    pg.fill('#cfg-paste-input', exported); pg.click('#btn-cfg-paste-apply'); pg.wait_for_timeout(500)
+    st = pg.evaluate(backup_state)
+    check('T27 paste: bad text is refused and kept; good text goes back to the default form (ball removed)', kept == 'not json' and st['theme'] == 'sakura'
+          and not pg.evaluate("() => !!document.getElementById('acu-float-ball')") and pg.evaluate("() => document.querySelectorAll('.acu-wrapper').length") == 1, json.dumps(st))
+    check('T27 no misused toastr calls', pg.evaluate("() => window.__toastMisuse || []") == [])
+    check('T0 no page errors (export/import run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
+    # (f) 酒馆没有这个接口：开关灰着，导出导入照常
+    b, pg, errs = boot(p, {'showDashboard': False})
+    open_backup(pg)
+    check('T27 tavern without the settings interface: switch disabled, export still offered', pg.evaluate("() => document.querySelector('#cfg-sync').disabled && !!document.querySelector('#btn-cfg-export') && document.querySelector('#sync-status').textContent.includes('导出')"))
+    # T28 (V17.8.10): 在表格不同的另一张卡里排一次顺序，前一张卡排好的顺序不能丢
+    pg.evaluate("() => localStorage.setItem('acu_table_order', JSON.stringify(['势力表', '背包', '主角信息', '地图表']))")
+    pg.evaluate("() => window.dispatchEvent(new StorageEvent('storage', { key: 'acu_table_order' }))")
+    pg.evaluate("() => { document.querySelector('#btn-enter-sort').click(); }"); pg.wait_for_timeout(200)
+    pg.evaluate("() => { const q = n => [...document.querySelectorAll('.acu-nav-btn')].find(b => b.dataset.table === n); q('背包').click(); q('主角信息').click(); document.querySelector('#acu-btn-save-mode').click(); }"); pg.wait_for_timeout(300)
+    order = pg.evaluate("() => JSON.parse(localStorage.getItem('acu_table_order'))")
+    check('T28 sorting in one card keeps the order saved for tables of other cards', order == ['主角信息', '背包', '势力表', '地图表'], json.dumps(order, ensure_ascii=False))
+    check('T0 no page errors (no-interface run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
+    # T29 (V17.8.10): 整体编辑时数据库拒绝写入（正忙等），写好的一大段字不能跟着弹窗一起没了
+    b, pg, errs = boot(p, {'showDashboard': False})
+    pg.evaluate("() => { window.__reject = true; const api = window.AutoCardUpdaterAPI; api.updateRow = async (t, r, o) => { window.__calls.push(['updateRow', t, r, o]); if (window.__reject) return false; const s = window.__data.sheet_b.content; for (const k in o) s[r][s[0].indexOf(k)] = o[k]; window.__notify(); return true; }; }")
+    open_tab(pg, '背包')
+    pg.evaluate("() => document.querySelector('#acu-data-area .acu-cell').click()"); pg.wait_for_timeout(150)
+    pg.evaluate("() => document.querySelector('.acu-cell-menu #act-edit-card').click()"); pg.wait_for_timeout(200)
+    pg.fill('.acu-edit-overlay textarea[data-col="1"]', '写了很久的一大段'); pg.click('#dlg-card-save'); pg.wait_for_timeout(400)
+    kept = pg.evaluate("() => document.querySelector('.acu-edit-overlay textarea[data-col=\"1\"]')?.value || null")
+    cell = pg.evaluate("() => [window.__data.sheet_b.content[1][1], document.querySelector('#acu-data-area .acu-editable-title')?.textContent]")
+    check('T29 row edit refused by the database: the typed text stays in the dialog, the table is unchanged', kept == '写了很久的一大段' and cell == ['药水', '药水'], json.dumps([kept, cell], ensure_ascii=False))
+    if kept:
+        pg.evaluate("() => { window.__reject = false; document.querySelector('#dlg-card-save').click(); }"); pg.wait_for_timeout(400)
+    check('T29 saving again works and closes the dialog', pg.evaluate("() => window.__data.sheet_b.content[1][1]") == '写了很久的一大段' and not pg.evaluate("() => !!document.querySelector('.acu-edit-overlay')"))
+    check('T0 no page errors (row edit refused run)', not errs, '; '.join(errs)[:200])
+    b.close()
+
 print(f'\n{sum(results)}/{len(results)} passed')

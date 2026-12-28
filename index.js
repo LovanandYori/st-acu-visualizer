@@ -2,7 +2,7 @@
     'use strict';
     
     const SCRIPT_ID = 'acu_visualizer_ui_v20_pagination';
-    const EXT_VERSION = '17.8.9'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
+    const EXT_VERSION = '17.8.10'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
     const STORAGE_KEY_TABLE_ORDER = 'acu_table_order';
     const STORAGE_KEY_ACTION_ORDER = 'acu_action_order';
     const STORAGE_KEY_ACTIVE_TAB = 'acu_active_tab';
@@ -527,9 +527,9 @@
     const getActiveTabState = () => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY_ACTIVE_TAB)); } catch (e) { return null; } };
     const saveActiveTabState = (tableName) => { try { localStorage.setItem(STORAGE_KEY_ACTIVE_TAB, JSON.stringify(tableName)); } catch (e) { console.error(e); } };
     const getSavedTableOrder = () => { if (savedTableOrderCache !== null) return savedTableOrderCache ? [...savedTableOrderCache] : savedTableOrderCache; try { const v = JSON.parse(localStorage.getItem(STORAGE_KEY_TABLE_ORDER)); savedTableOrderCache = v; return v ? [...v] : v; } catch (e) { return null; } };
-    const saveTableOrder = (tableNames) => { savedTableOrderCache = tableNames ? [...tableNames] : tableNames; try { localStorage.setItem(STORAGE_KEY_TABLE_ORDER, JSON.stringify(tableNames)); } catch (e) { console.error(e); } };
+    const saveTableOrder = (tableNames) => { savedTableOrderCache = tableNames ? [...tableNames] : tableNames; try { localStorage.setItem(STORAGE_KEY_TABLE_ORDER, JSON.stringify(tableNames)); } catch (e) { console.error(e); } scheduleSettingsPush(); };
     const getSavedActionOrder = () => { if (savedActionOrderCache !== null) return savedActionOrderCache ? [...savedActionOrderCache] : savedActionOrderCache; try { const v = JSON.parse(localStorage.getItem(STORAGE_KEY_ACTION_ORDER)); savedActionOrderCache = v; return v ? [...v] : v; } catch (e) { return null; } };
-    const saveActionOrder = (list) => { savedActionOrderCache = list ? [...list] : list; try { localStorage.setItem(STORAGE_KEY_ACTION_ORDER, JSON.stringify(list)); } catch (e) { console.error(e); } };
+    const saveActionOrder = (list) => { savedActionOrderCache = list ? [...list] : list; try { localStorage.setItem(STORAGE_KEY_ACTION_ORDER, JSON.stringify(list)); } catch (e) { console.error(e); } scheduleSettingsPush(); };
     // 性能审查 P3-2:配置内存缓存——一次渲染内 getConfig 被调 8+ 次,避免每次都 JSON.parse;
     // 缓存的是解析后的原始对象,getConfig 每次仍浅拷贝展开(DEFAULT_CONFIG + saved)防止脏写。
     let configCache = null;
@@ -590,6 +590,7 @@
             try { if (window.toastr) window.toastr.warning('浏览器本地存储已满，设置没能保存：这次打开页面期间仍然有效，刷新后会恢复原样。可以清理一下浏览器里其他脚本/扩展占用的存储再试。', '', { timeOut: 8000 }); } catch (toastErr) { console.warn('[ACU-UI] 提示没弹出来:', toastErr); }
         }
         applyConfigStyles(merged);
+        scheduleSettingsPush();
         return persisted;
     };
     
@@ -604,14 +605,14 @@
     const getTableHeights = () => { if (tableHeightsCache !== null) return { ...tableHeightsCache }; try { const v = JSON.parse(localStorage.getItem(STORAGE_KEY_TABLE_HEIGHTS)) || {}; tableHeightsCache = v; return { ...v }; } catch (e) { return {}; } };
     const saveTableHeights = (heights) => { tableHeightsCache = heights ? { ...heights } : null; try { localStorage.setItem(STORAGE_KEY_TABLE_HEIGHTS, JSON.stringify(heights)); } catch (e) { console.error(e); } };
     const getTableStyles = () => { if (tableStylesCache !== null) return { ...tableStylesCache }; try { const v = JSON.parse(localStorage.getItem(STORAGE_KEY_TABLE_STYLES)) || {}; tableStylesCache = v; return { ...v }; } catch (e) { return {}; } };
-    const saveTableStyles = (styles) => { tableStylesCache = styles ? { ...styles } : null; try { localStorage.setItem(STORAGE_KEY_TABLE_STYLES, JSON.stringify(styles)); } catch (e) { console.error(e); } };
+    const saveTableStyles = (styles) => { tableStylesCache = styles ? { ...styles } : null; try { localStorage.setItem(STORAGE_KEY_TABLE_STYLES, JSON.stringify(styles)); } catch (e) { console.error(e); } scheduleSettingsPush(); };
     const getDashConfig = () => { if (dashConfigCache !== null) return { ...dashConfigCache }; try { const v = JSON.parse(localStorage.getItem(STORAGE_KEY_DASH_CONFIG)) || {}; dashConfigCache = v; return { ...v }; } catch (e) { return {}; } };
-    const saveDashConfig = (cfg) => { dashConfigCache = cfg ? { ...cfg } : null; try { localStorage.setItem(STORAGE_KEY_DASH_CONFIG, JSON.stringify(cfg)); } catch (e) { console.error(e); } };
+    const saveDashConfig = (cfg) => { dashConfigCache = cfg ? { ...cfg } : null; try { localStorage.setItem(STORAGE_KEY_DASH_CONFIG, JSON.stringify(cfg)); } catch (e) { console.error(e); } scheduleSettingsPush(); };
 
     const getReverseOrderTables = () => { if (reverseTablesCache !== null) return [...reverseTablesCache]; try { const v = JSON.parse(localStorage.getItem(STORAGE_KEY_REVERSE_TABLES)) || []; reverseTablesCache = v; return [...v]; } catch (e) { return []; } };
-    const saveReverseOrderTables = (list) => { reverseTablesCache = list ? [...list] : list; try { localStorage.setItem(STORAGE_KEY_REVERSE_TABLES, JSON.stringify(list)); } catch (e) { console.error(e); } };
+    const saveReverseOrderTables = (list) => { reverseTablesCache = list ? [...list] : list; try { localStorage.setItem(STORAGE_KEY_REVERSE_TABLES, JSON.stringify(list)); } catch (e) { console.error(e); } scheduleSettingsPush(); };
     const getHiddenTables = () => { if (hiddenTablesCache !== null) return [...hiddenTablesCache]; try { const v = JSON.parse(localStorage.getItem(STORAGE_KEY_HIDDEN_TABLES)) || []; hiddenTablesCache = v; return [...v]; } catch (e) { return []; } };
-    const saveHiddenTables = (list) => { hiddenTablesCache = list ? [...list] : list; try { localStorage.setItem(STORAGE_KEY_HIDDEN_TABLES, JSON.stringify(list)); } catch (e) { console.error(e); } };
+    const saveHiddenTables = (list) => { hiddenTablesCache = list ? [...list] : list; try { localStorage.setItem(STORAGE_KEY_HIDDEN_TABLES, JSON.stringify(list)); } catch (e) { console.error(e); } scheduleSettingsPush(); };
     // M-03 storage 事件同步：跨 tab 修改时失效对应缓存
     try {
         window.addEventListener('storage', (e) => {
@@ -624,8 +625,538 @@
             else if (e.key === STORAGE_KEY_TABLE_ORDER) savedTableOrderCache = null;
             else if (e.key === STORAGE_KEY_ACTION_ORDER) savedActionOrderCache = null;
             else if (e.key === STORAGE_KEY_REVERSE_TABLES) reverseTablesCache = null;
+            else if (e.key === STORAGE_KEY_SYNC_META) mirrorSyncFromOtherTab();
         });
     } catch (_) {}
+
+    // ── 设置的备份、导入与随酒馆保存（V17.8.10）─────────────────────────────
+    // 起因：设置只存在浏览器里，自建云酒馆的用户换手机 / 换电脑要重新设一遍。做法源自 弦九 的独立脚本
+    // 「可视化DLC · 配置导出与导入」，文件格式和它相同（两边导出的文件互相能导入）。和它不同的地方：
+    // 1) 随酒馆保存是自动的：打开一次开关，之后改了设置自动存，别的设备打开酒馆时自动用上；
+    // 2) 导入的内容逐项核对，认不出的丢掉：设置里的颜色、数字会直接拼进页面的 HTML / CSS，
+    //    别人发来的配置文件不核对就写进去，等于让对方往页面里塞代码。
+    const STORAGE_KEY_SYNC_META = 'acu_settings_sync_meta';       // 本机记着的 { on, id, at }，和酒馆里那份比新旧
+    const STORAGE_KEY_SYNC_BACKUP = 'acu_settings_before_sync';   // 本机第一次被酒馆那份替换之前的设置，可以换回来
+    const SYNC_RECORD_KEY = 'st_acu_visualizer_settings';         // 酒馆 extension_settings 里的键
+    const SETTINGS_FILE_FORMAT = 'st-acu-visualizer-config';
+    const SETTINGS_FILE_MAX_CHARS = 2 * 1024 * 1024;
+    const SETTINGS_PUSH_DELAY_MS = 800;
+
+    const isPlainObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    // 表名会拿去当对象的键查表：'constructor' 这类对象自带的名字查出来不是空，要挡掉
+    const isSafeName = (v) => typeof v === 'string' && v !== '' && v.length <= 200 && !(v in {});
+    const cleanMap = (v, cleanVal) => {
+        if (!isPlainObj(v)) return undefined;
+        const out = {};
+        Object.keys(v).forEach((k) => {
+            if (!isSafeName(k)) return;
+            const c = cleanVal(v[k], k);
+            if (c !== undefined) out[k] = c;
+        });
+        return out;
+    };
+    const cleanNumber = (min, max) => (v) => {
+        const n = (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) ? Number(v) : NaN;
+        return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : undefined;
+    };
+    const cleanBool = (v) => (typeof v === 'boolean' ? v : undefined);
+    const cleanOneOf = (list) => (v) => (list.includes(v) ? v : undefined);
+    const cleanColor = (v) => (typeof v === 'string' && (/^#[0-9a-f]{6}$/i.test(v) || Object.keys(HIGHLIGHT_COLORS).includes(v)) ? v : undefined);
+
+    // DEFAULT_CONFIG 里的每一项都要在这里有一条（单元测试 settings-sync 会核对），漏了的设置导不出去也同步不了。
+    // 例外：dbTransparentMap 已经没有任何地方在用，不带。
+    const UI_CONFIG_RULES = {
+        theme: cleanOneOf(THEMES.map(t => t.id)),
+        fontFamily: cleanOneOf(FONTS.map(f => f.id)),
+        cardWidth: cleanNumber(220, 500),
+        fontSize: cleanNumber(10, 20),
+        optionFontSize: cleanNumber(10, 20),
+        dashboardFontSize: cleanNumber(10, 20),
+        itemsPerPage: cleanNumber(5, 100),
+        highlightNew: cleanBool,
+        highlightColor: cleanColor,
+        layout: cleanOneOf(['vertical', 'horizontal']),
+        limitLongText: cleanBool,
+        showDashboard: cleanBool,
+        customTitleColor: cleanBool,
+        titleColor: cleanColor,
+        gridColumns: cleanNumber(0, 4),
+        showOptionPanel: cleanBool,
+        allowTableEdit: cleanBool,
+        clickOptionToAutoSend: cleanBool,
+        collapseStyle: cleanOneOf(['bar', 'pill']),
+        collapsePosition: cleanOneOf(['left', 'center', 'right']),
+        frontendPosition: cleanOneOf(['bottom', 'message']),
+        floatBall: cleanBool,
+        dashboardPosition: cleanOneOf(['embedded', 'panel']),
+        dbAppleGlass: cleanBool,
+        dbAccent: cleanOneOf(Object.keys(DB_ACCENTS)),
+        dbGlassStyle: cleanOneOf(['off', 'apple', 'lavender']),
+        ttPanelMode: cleanOneOf(['fixed', 'scroll']),
+        repBoxEnabled: cleanBool,
+        repBoxScope: cleanOneOf(['latest', 'all']),
+        repBoxPosition: cleanOneOf(['top', 'bottom']),
+        overdueHint: cleanBool
+    };
+    const cleanUiConfig = (v) => {
+        if (!isPlainObj(v)) return undefined;
+        const out = {};
+        Object.keys(UI_CONFIG_RULES).forEach((k) => {
+            const c = Object.prototype.hasOwnProperty.call(v, k) ? UI_CONFIG_RULES[k](v[k]) : undefined;
+            if (c !== undefined) out[k] = c;
+        });
+        // 很老的配置：dbStyle 'clear' 时 dbAppleGlass 是连带写上的残留，要当成关闭（见 getConfig 里的迁移）
+        if (v.dbStyle === 'clear') out.dbAppleGlass = false;
+        return out;
+    };
+    const cleanNames = (v) => (Array.isArray(v) ? [...new Set(v.filter(isSafeName))].slice(0, 500) : undefined);
+    const cleanDashSlot = (v, id) => {
+        if (!/^slot_[1-6]_[12]$/.test(id) || !isPlainObj(v)) return undefined;
+        const out = {};
+        if (typeof v.isEmpty === 'boolean') out.isEmpty = v.isEmpty;
+        ['title', 'text', 'card'].forEach((k) => { if (typeof v[k] === 'string') out[k] = v[k].slice(0, 500); });
+        if (v.rule === 'kv' || v.rule === 'capsule') out.rule = v.rule;
+        if (Array.isArray(v.showCols)) out.showCols = v.showCols.map(cleanNumber(0, 500)).filter(n => n !== undefined);
+        const capCol = cleanNumber(0, 500)(v.capCol);
+        if (capCol !== undefined) out.capCol = capCol;
+        const capCols = cleanNumber(0, 4)(v.capCols);
+        if (capCols !== undefined) out.capCols = capCols;
+        return out;
+    };
+
+    // 每一项设置：怎么核对、怎么读现在生效的值、内存缓存怎么换。
+    // deviceOnly = 跟屏幕大小有关，导出文件里有，但不随酒馆同步（电脑上拖出来的面板高度放到手机上没有意义）。
+    // read 优先走内存缓存：浏览器存储满时，写不进去的新设置只在内存里，要拿到的是它。
+    const SETTINGS_ITEMS = [
+        { key: STORAGE_KEY_UI_CONFIG, clean: cleanUiConfig, read: () => { getConfig(); return configCache; }, setCache: (v) => { configCache = v; } },
+        { key: STORAGE_KEY_DASH_CONFIG, clean: (v) => cleanMap(v, cleanDashSlot), read: () => getDashConfig(), setCache: (v) => { dashConfigCache = v; } },
+        { key: STORAGE_KEY_TABLE_ORDER, clean: cleanNames, read: () => getSavedTableOrder(), setCache: (v) => { savedTableOrderCache = v; } },
+        { key: STORAGE_KEY_ACTION_ORDER, clean: (v) => { const l = cleanNames(v); return l && l.filter(id => id.startsWith('acu-btn-')); }, read: () => getSavedActionOrder(), setCache: (v) => { savedActionOrderCache = v; } },
+        { key: STORAGE_KEY_TABLE_STYLES, clean: (v) => cleanMap(v, cleanOneOf(['list', 'grid'])), read: () => getTableStyles(), setCache: (v) => { tableStylesCache = v; } },
+        { key: STORAGE_KEY_REVERSE_TABLES, clean: cleanNames, read: () => getReverseOrderTables(), setCache: (v) => { reverseTablesCache = v; } },
+        { key: STORAGE_KEY_HIDDEN_TABLES, clean: cleanNames, read: () => getHiddenTables(), setCache: (v) => { hiddenTablesCache = v; } },
+        { key: STORAGE_KEY_TABLE_HEIGHTS, deviceOnly: true, clean: (v) => cleanMap(v, cleanNumber(200, 1500)), read: () => getTableHeights(), setCache: (v) => { tableHeightsCache = v; } },
+        {
+            key: STORAGE_KEY_FLOAT_BALL_POS, deviceOnly: true, setCache: () => {},
+            clean: (v) => (isPlainObj(v) && (v.side === 'left' || v.side === 'right') && Number.isFinite(v.y) ? { side: v.side, y: Math.min(1, Math.max(0, v.y)) } : undefined),
+            read: () => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY_FLOAT_BALL_POS)); } catch (_) { return null; } }
+        }
+    ];
+
+    // 现在生效的设置，核对过的一份；从没设过的是 null
+    const collectSettings = (includeDeviceOnly) => {
+        const out = {};
+        SETTINGS_ITEMS.forEach((item) => {
+            if (item.deviceOnly && !includeDeviceOnly) return;
+            const v = item.read();
+            const c = (v === null || v === undefined) ? null : item.clean(v);
+            out[item.key] = c === undefined ? null : c;
+        });
+        return out;
+    };
+    // 核对外来的一份。null = 恢复默认；类型不对的整项跳过，记进 skipped，本机这一项不动。
+    const cleanSettings = (source, includeDeviceOnly) => {
+        const items = {};
+        let skipped = 0;
+        SETTINGS_ITEMS.forEach((item) => {
+            if (item.deviceOnly && !includeDeviceOnly) return;
+            if (!isPlainObj(source) || !Object.prototype.hasOwnProperty.call(source, item.key)) return;
+            let v = source[item.key];
+            if (typeof v === 'string') { try { v = JSON.parse(v); } catch (_) { skipped++; return; } }
+            if (v === null) { items[item.key] = null; return; }
+            const c = item.clean(v);
+            if (c === undefined) skipped++;
+            else items[item.key] = c;
+        });
+        return { items, skipped };
+    };
+    const sameSettings = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+    const writeStorageText = (key, text) => {
+        try { localStorage.setItem(key, text); return true; } catch (_) {}
+        // 和 saveConfig 一样：先腾出前端自己的高亮快照再试一次
+        try { localStorage.removeItem(STORAGE_KEY_LAST_SNAPSHOT); localStorage.setItem(key, text); return true; } catch (_) { return false; }
+    };
+    // 整份换掉设置。写不进存储的那几项留在内存里，这次打开页面期间照样生效；返回是否全部写进去了。
+    const writeSettings = (items) => {
+        let allSaved = true;
+        SETTINGS_ITEMS.forEach((item) => {
+            if (!Object.prototype.hasOwnProperty.call(items, item.key)) return;
+            const v = items[item.key];
+            let saved = true;
+            if (v === null) { try { localStorage.removeItem(item.key); } catch (_) {} }
+            else saved = writeStorageText(item.key, JSON.stringify(v));
+            item.setCache(saved ? null : v);
+            if (!saved) allSaved = false;
+        });
+        return allSaved;
+    };
+    const refreshAfterSettingsReplaced = () => {
+        const config = getConfig();
+        // 形态、球的位置都可能变了：先全部收起，下面重绘时按新设置重建
+        removeFloatBall();
+        if (!config.allowTableEdit) {
+            isMultiSelectMode = false;
+            pendingDeletes.clear();
+            pendingDeleteRowIds.clear();
+            selectedRows.clear();
+        }
+        applyConfigStyles(config);
+        renderInterface(false);
+        scheduleOverdueCheck(0);
+    };
+
+    // ── 随酒馆保存 ──
+    // 存在酒馆的 extension_settings 里，跟着酒馆自己的设置一起落盘。酒馆存设置是「整个文件覆盖」：
+    // 另一台设备上早先打开、一直没刷新的页面，随便改一下酒馆设置，就会把我们刚存的换回旧的（甚至整条没了）。
+    // 所以本机也记着最后一次的编号（at 越大越新），下次打开时两边比：酒馆的新就用酒馆的，本机的新就补存回去。
+    // id 是这个酒馆账号第一次打开开关时生成的，之后关了再开也不换：同一个浏览器登录不同酒馆账号时
+    // 两边的 id 不同，不能拿 at 比，以酒馆那份为准。
+    let syncMetaCache = null;
+    const getSyncMeta = () => {
+        if (syncMetaCache) return syncMetaCache;
+        let v = null;
+        try { v = JSON.parse(localStorage.getItem(STORAGE_KEY_SYNC_META)); } catch (_) {}
+        syncMetaCache = { on: !!(v && v.on === true), id: v && typeof v.id === 'string' ? v.id : '', at: v && Number.isFinite(v.at) ? v.at : 0 };
+        return syncMetaCache;
+    };
+    const setSyncMeta = (meta) => {
+        syncMetaCache = meta;
+        writeStorageText(STORAGE_KEY_SYNC_META, JSON.stringify(meta));
+    };
+    const getTavernStore = () => {
+        try {
+            const ctx = getHostCtx();
+            if (ctx && isPlainObj(ctx.extensionSettings) && typeof ctx.saveSettingsDebounced === 'function') return ctx;
+        } catch (_) {}
+        return null;
+    };
+    const asSyncRecord = (v) => (isPlainObj(v) && Number.isFinite(v.at) && typeof v.id === 'string' ? v : null);
+    const getSyncRecord = (store) => asSyncRecord(store.extensionSettings[SYNC_RECORD_KEY]);
+    const writeSyncRecord = (store, rec, save = true) => {
+        store.extensionSettings[SYNC_RECORD_KEY] = { format: SETTINGS_FILE_FORMAT, version: 1, on: rec.on, id: rec.id, at: rec.at, storage: rec.storage };
+        if (save) store.saveSettingsDebounced();
+    };
+    // 用「比两边都大」而不是单纯的当前时间：几台设备的钟不一定准
+    const nextSyncStamp = (rec) => Math.max(Date.now(), getSyncMeta().at + 1, rec ? rec.at + 1 : 0);
+
+    // force：服务器上确认是旧的 / 没有了，内存里的虽然一样也要再存一次
+    const pushSettingsToTavern = (force = false) => {
+        const meta = getSyncMeta();
+        const store = getTavernStore();
+        if (!meta.on || !store) return false;
+        const rec = getSyncRecord(store);
+        const storage = collectSettings(false);
+        if (!force && rec && rec.on === true && rec.id === meta.id && sameSettings(rec.storage, storage)) {
+            if (rec.at !== meta.at) setSyncMeta({ ...meta, at: rec.at });
+            return true;
+        }
+        const at = nextSyncStamp(rec);
+        writeSyncRecord(store, { on: true, id: meta.id, at, storage });
+        setSyncMeta({ on: true, id: meta.id, at });
+        return true;
+    };
+    let settingsPushTimer = null;
+    const scheduleSettingsPush = () => {
+        if (!getSyncMeta().on) return;
+        if (settingsPushTimer) clearTimeout(settingsPushTimer);
+        settingsPushTimer = setTimeout(() => {
+            settingsPushTimer = null;
+            try { pushSettingsToTavern(); } catch (e) { console.warn('[ACU-UI] 设置没能存进酒馆:', e); }
+        }, SETTINGS_PUSH_DELAY_MS);
+    };
+    // 用酒馆那份换掉本机的。返回 { changed, backedUp }
+    const pullSettingsFromRecord = (rec) => {
+        const meta = getSyncMeta();
+        const { items } = cleanSettings(rec.storage, false);
+        const before = collectSettings(false);
+        const changed = Object.keys(items).some(k => !sameSettings(items[k], before[k]));
+        let backedUp = false, saved = true;
+        if (changed) {
+            // 本机第一次跟着这份走：原来的设置留一份，用户可以换回来
+            if (!meta.on || meta.id !== rec.id) backedUp = writeStorageText(STORAGE_KEY_SYNC_BACKUP, JSON.stringify(before));
+            saved = writeSettings(items);
+        }
+        if (settingsPushTimer) { clearTimeout(settingsPushTimer); settingsPushTimer = null; }
+        // 没全写进本机存储时编号记 0：下次打开重新从酒馆取，而不是把本机的旧设置当成新的存回去
+        setSyncMeta({ on: true, id: rec.id, at: saved ? rec.at : 0 });
+        return { changed, backedUp };
+    };
+    // 页面打开时对一次。这时酒馆的设置刚从服务器读来，是最新的。
+    let syncCheckedOnLoad = false;
+    const syncSettingsOnLoad = () => {
+        if (syncCheckedOnLoad) return;
+        const store = getTavernStore();
+        if (!store) return; // 酒馆还没就绪：init 里等到数据库就绪时会再试一次
+        syncCheckedOnLoad = true;
+        const meta = getSyncMeta();
+        const rec = getSyncRecord(store);
+        if (!rec) {
+            // 本机开着、酒馆里却没有：被别的设备的旧页面覆盖掉了，补存回去
+            if (meta.on) pushSettingsToTavern();
+            return;
+        }
+        if (rec.id !== meta.id || rec.at > meta.at) {
+            if (rec.on !== true) { if (meta.on || meta.id === rec.id) setSyncMeta({ on: false, id: rec.id, at: rec.at }); return; }
+            const r = pullSettingsFromRecord(rec);
+            if (r.backedUp) {
+                try { if (window.toastr) window.toastr.info('可视化前端：已换成酒馆里保存的设置。这台设备原来的设置可以在「设置 → 备份与同步」里换回。', '', { timeOut: 6000 }); } catch (toastErr) { console.warn('[ACU-UI] 提示没弹出来:', toastErr); }
+            }
+            return;
+        }
+        if (meta.on) pushSettingsToTavern();
+        else if (rec.on === true) writeSyncRecord(store, { on: false, id: meta.id, at: meta.at, storage: rec.storage });
+    };
+    // 同一个浏览器的另一个标签页改了设置：本页手里的酒馆设置也换成新的，免得本页下次存酒馆设置时把旧的写回去。
+    // 只改内存、不触发保存：本页其他酒馆设置可能是旧的，不能因为我们把整个文件存一遍。
+    const mirrorSyncFromOtherTab = () => {
+        syncMetaCache = null;
+        const store = getTavernStore();
+        const meta = getSyncMeta();
+        if (!store || !meta.id) return;
+        writeSyncRecord(store, { on: meta.on, id: meta.id, at: meta.at, storage: collectSettings(false) }, false);
+    };
+    // 直接问服务器要最新的一份：页面开了很久的话，内存里的酒馆设置可能早就旧了。
+    // 问不到（老版本酒馆 / TT / 断网）返回 null，由调用方退回内存里的。
+    const fetchSyncRecord = async (store) => {
+        try {
+            if (typeof store.getRequestHeaders !== 'function') return null;
+            const res = await fetch('/api/settings/get', { method: 'POST', headers: store.getRequestHeaders(), body: '{}', cache: 'no-cache' });
+            if (!res.ok) return null;
+            const data = await res.json();
+            const settings = typeof data.settings === 'string' ? JSON.parse(data.settings) : data.settings;
+            return { rec: asSyncRecord(settings && settings.extension_settings && settings.extension_settings[SYNC_RECORD_KEY]) };
+        } catch (_) { return null; }
+    };
+    const adoptServerRecord = (store, rec) => {
+        writeSyncRecord(store, rec, false);
+        return pullSettingsFromRecord(rec);
+    };
+
+    // ── 导出 / 导入 ──
+    const buildSettingsFile = () => JSON.stringify({ format: SETTINGS_FILE_FORMAT, version: 1, exportedAt: new Date().toISOString(), frontendVersion: EXT_VERSION, storage: collectSettings(true) }, null, 2);
+    const parseSettingsFile = (input) => {
+        let text = String(input === null || input === undefined ? '' : input);
+        if (text.length > SETTINGS_FILE_MAX_CHARS) return { ok: false, error: '内容太大了，不像是前端的设置文件' };
+        text = text.replace(/^\uFEFF/, '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+        if (!text) return { ok: false, error: '没有内容' };
+        let data;
+        try { data = JSON.parse(text); } catch (_) { return { ok: false, error: '读不懂这段内容，可能没有复制完整' }; }
+        if (!isPlainObj(data)) return { ok: false, error: '这不是前端的设置' };
+        const { items, skipped } = cleanSettings(isPlainObj(data.storage) ? data.storage : data, true);
+        if (!Object.keys(items).length) {
+            // 只有「界面设置」那一段（有人会直接复制 acu_ui_config_v18 的值）：叠在现有设置上
+            const ui = cleanUiConfig(data);
+            if (!Object.keys(ui).length) return { ok: false, error: '里面没有找到前端的设置' };
+            items[STORAGE_KEY_UI_CONFIG] = { ...(cleanUiConfig(getConfig()) || {}), ...ui };
+        }
+        return { ok: true, items, skipped };
+    };
+    // 「允许手动编辑表格」是防误改的保险，不跟着别人的文件走：导入前是什么，导入后还是什么
+    const importSettings = (items) => {
+        const editBefore = getConfig().allowTableEdit === true;
+        let editHeld = false;
+        const next = { ...items };
+        if (Object.prototype.hasOwnProperty.call(next, STORAGE_KEY_UI_CONFIG)) {
+            const ui = next[STORAGE_KEY_UI_CONFIG];
+            editHeld = !!ui && ui.allowTableEdit === true && !editBefore;
+            if (ui || editBefore) next[STORAGE_KEY_UI_CONFIG] = { ...(ui || {}), allowTableEdit: editBefore };
+        }
+        const saved = writeSettings(next);
+        scheduleSettingsPush();
+        return { saved, editHeld };
+    };
+
+    const copyPlainText = async (text, host) => {
+        try {
+            if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+        } catch (_) {}
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', 'readonly');
+            ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;';
+            host.appendChild(ta);
+            ta.focus({ preventScroll: true });
+            ta.setSelectionRange(0, text.length);
+            const ok = document.execCommand('copy');
+            ta.remove();
+            return ok === true;
+        } catch (_) { return false; }
+    };
+    const syncStatusText = () => {
+        if (!getTavernStore()) return '这个版本的酒馆没有提供保存接口，用下面的导出 / 导入代替';
+        return getSyncMeta().on
+            ? '已打开。改了设置会自动存进酒馆，别的设备打开（或刷新）酒馆时自动用上'
+            : '打开后，用别的手机、电脑打开同一个酒馆时，前端设置自动和这里一样';
+    };
+    const renderBackupSection = () => {
+        const on = getSyncMeta().on;
+        let hasBackup = false;
+        try { hasBackup = !!localStorage.getItem(STORAGE_KEY_SYNC_BACKUP); } catch (_) {}
+        const btn = (id, icon, text, style = '') => `<button type="button" class="acu-btn-block" id="${id}" style="margin:0; padding:10px 8px; font-size:12px; gap:6px; ${style}"><i class="fa-solid ${icon}"></i><span>${text}</span></button>`;
+        return `<div class="acu-section-header" data-target="sec-backup"><div class="acu-section-title"><i class="fa-solid fa-cloud"></i> 备份与同步</div><i class="fa-solid fa-chevron-right acu-section-icon"></i></div><div class="acu-section-content" id="sec-backup"><div class="acu-settings-group">
+<div class="acu-control-row">
+    <div class="acu-label-col">
+        <span class="acu-label-main">设置随酒馆保存</span>
+        <span class="acu-label-sub" id="sync-status" style="font-weight:normal">${syncStatusText()}</span>
+    </div>
+    <div class="acu-input-col">
+        <label class="acu-switch">
+            <input type="checkbox" id="cfg-sync" ${on ? 'checked' : ''} ${getTavernStore() ? '' : 'disabled'}>
+            <span class="acu-slider-switch"></span>
+        </label>
+    </div>
+</div>
+<div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; padding-top:12px;">
+    ${on ? btn('btn-sync-pull', 'fa-cloud-arrow-down', '现在就从酒馆取最新的', 'grid-column:1/-1;') : ''}
+    ${hasBackup ? btn('btn-sync-restore', 'fa-rotate-left', '换回这台设备原来的设置', 'grid-column:1/-1;') : ''}
+    ${btn('btn-cfg-export', 'fa-download', '导出文件')}
+    ${btn('btn-cfg-import', 'fa-upload', '导入文件')}
+    ${btn('btn-cfg-copy', 'fa-copy', '复制设置')}
+    ${btn('btn-cfg-paste', 'fa-paste', '粘贴导入')}
+</div>
+<div id="cfg-paste-box" style="display:none; padding-top:8px;">
+    <textarea id="cfg-paste-input" rows="4" placeholder="把复制来的设置粘贴到这里" style="width:100%; box-sizing:border-box; padding:8px 10px; border-radius:8px; border:1px solid var(--acu-border); background:var(--acu-input-bg); color:var(--acu-text-main); font-size:12px; line-height:1.45; resize:vertical; outline:none;"></textarea>
+    ${btn('btn-cfg-paste-apply', 'fa-check', '导入这段设置', 'margin-top:8px;')}
+</div>
+<input type="file" id="cfg-file-input" accept=".json,application/json,text/plain" style="display:none;">
+<div class="acu-label-sub" style="padding-top:10px; line-height:1.6;">面板高度和悬浮球位置跟屏幕大小有关，只在导出文件里带着，不随酒馆同步。</div>
+</div></div>`;
+    };
+    const bindBackupSection = (dialog) => {
+        const { $ } = getCore();
+        const say = (type, msg, timeOut = 3000) => { try { if (window.toastr) window.toastr[type](String(msg), '', { timeOut }); } catch (e) { console.warn('[ACU-UI] 提示没弹出来:', e); } };
+        let busy = false;
+        const run = (fn) => async function() {
+            if (busy) return;
+            busy = true;
+            try { await fn.call(this); }
+            catch (e) { console.error('[ACU-UI] 备份与同步操作失败:', e); say('error', '操作失败，详情见浏览器控制台'); }
+            finally { busy = false; }
+        };
+        // 设置整份换了：弹窗里的每个控件都要跟着变，关掉重开，并停在这一节
+        const reopen = () => {
+            const wasOpen = dialog[0].isConnected;
+            dialog.remove();
+            refreshAfterSettingsReplaced();
+            if (!wasOpen) return; // 等待期间用户自己关了弹窗，不要再弹出来
+            showSettingsModal();
+            const $head = $('.acu-edit-overlay .acu-section-header[data-target="sec-backup"]').addClass('active');
+            $('.acu-edit-overlay #sec-backup').show();
+            const content = $('.acu-edit-overlay .acu-settings-content')[0];
+            if (content && $head[0]) content.scrollTop += $head[0].getBoundingClientRect().top - content.getBoundingClientRect().top - 12;
+        };
+        const doImport = (text) => {
+            const parsed = parseSettingsFile(text);
+            if (!parsed.ok) { say('error', `没有导入：${parsed.error}`, 4000); return; }
+            const r = importSettings(parsed.items);
+            reopen();
+            const notes = [];
+            if (parsed.skipped) notes.push(`有 ${parsed.skipped} 项内容不对，保持原样`);
+            if (r.editHeld) notes.push('「允许手动编辑表格」没有跟着打开，需要的话自己开');
+            if (!r.saved) notes.push('浏览器存储已满，刷新后会恢复原样');
+            say(r.saved ? 'success' : 'warning', ['设置已导入', ...notes].join('。'), notes.length ? 6000 : 3000);
+        };
+
+        dialog.find('#cfg-sync').on('change', run(async function() {
+            const want = $(this).is(':checked');
+            const store = getTavernStore();
+            if (!store) { $(this).prop('checked', false); return; }
+            // 先问服务器：可能别的设备已经打开过，而这个页面是在那之前打开的，内存里还不知道
+            const remote = await fetchSyncRecord(store);
+            const rec = (remote && remote.rec) || getSyncRecord(store);
+            if (want && rec && rec.on === true) {
+                const r = adoptServerRecord(store, rec);
+                reopen();
+                say('info', r.changed ? '酒馆里已经有另一台设备存的设置，已换成那一份。这台设备原来的可以点「换回」。' : '已打开，和酒馆里的设置一致。', 5000);
+                return;
+            }
+            const at = nextSyncStamp(rec);
+            if (want) {
+                const id = rec ? rec.id : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+                writeSyncRecord(store, { on: true, id, at, storage: collectSettings(false) });
+                setSyncMeta({ on: true, id, at });
+            } else {
+                if (settingsPushTimer) { clearTimeout(settingsPushTimer); settingsPushTimer = null; }
+                const id = rec ? rec.id : getSyncMeta().id;
+                writeSyncRecord(store, { on: false, id, at, storage: collectSettings(false) });
+                setSyncMeta({ on: false, id, at });
+            }
+            reopen();
+            say('success', want ? '已打开：这台设备现在的设置已交给酒馆保存，别的设备打开酒馆时会用上。' : '已关闭：之后各设备各用各的设置。', 4000);
+        }));
+        dialog.find('#btn-sync-pull').on('click', run(async () => {
+            // 刚改完还没来得及存的先存，免得下面拿旧的把它换掉
+            if (settingsPushTimer) { clearTimeout(settingsPushTimer); settingsPushTimer = null; pushSettingsToTavern(); }
+            const store = getTavernStore();
+            const remote = store ? await fetchSyncRecord(store) : null;
+            if (!remote) { say('warning', '没能从酒馆读到设置。刷新页面也会自动取最新的。', 4000); return; }
+            const meta = getSyncMeta();
+            if (!remote.rec || (remote.rec.id === meta.id && remote.rec.at < meta.at)) {
+                pushSettingsToTavern(true);
+                say('info', '这台设备的设置就是最新的，已重新存进酒馆。');
+                return;
+            }
+            if (remote.rec.on !== true) {
+                writeSyncRecord(store, remote.rec, false);
+                setSyncMeta({ on: false, id: remote.rec.id, at: remote.rec.at });
+                reopen();
+                say('info', '另一台设备已经把「设置随酒馆保存」关掉了。', 4000);
+                return;
+            }
+            const r = adoptServerRecord(store, remote.rec);
+            if (r.changed) reopen();
+            say('success', r.changed ? '已换成酒馆里最新的设置。' : '已经是最新的了。');
+        }));
+        dialog.find('#btn-sync-restore').on('click', run(async () => {
+            let saved = null;
+            try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY_SYNC_BACKUP)); } catch (_) {}
+            const { items } = cleanSettings(saved, false);
+            if (!Object.keys(items).length) { say('warning', '没有找到可以换回的设置。'); return; }
+            writeSettings(items);
+            scheduleSettingsPush();
+            try { localStorage.removeItem(STORAGE_KEY_SYNC_BACKUP); } catch (_) {}
+            reopen();
+            say('success', getSyncMeta().on ? '已换回这台设备原来的设置。同步还开着，别的设备也会跟着变成这一份。' : '已换回这台设备原来的设置。', 5000);
+        }));
+
+        dialog.find('#btn-cfg-export').on('click', run(async () => {
+            const d = new Date(), pad = (n) => String(n).padStart(2, '0');
+            const url = URL.createObjectURL(new Blob([buildSettingsFile()], { type: 'application/json;charset=utf-8' }));
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `acu-visualizer-config-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+            link.style.display = 'none';
+            // 挂在弹窗里面：挂到 body 上的话，这次点击会被当成「点了面板外面」，把打开的表格收起来
+            dialog[0].appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            say('success', '已导出。没看到下载的话，用「复制设置」。');
+        }));
+        dialog.find('#btn-cfg-copy').on('click', run(async () => {
+            const text = buildSettingsFile();
+            if (await copyPlainText(text, dialog[0])) { say('success', '设置已复制，到另一台设备点「粘贴导入」。'); return; }
+            dialog.find('#cfg-paste-box').show();
+            dialog.find('#cfg-paste-input').val(text).trigger('focus').trigger('select');
+            say('info', '浏览器不让自动复制，内容放在下面的框里了，请手动全选复制。', 5000);
+        }));
+        dialog.find('#btn-cfg-paste').on('click', () => {
+            const $box = dialog.find('#cfg-paste-box');
+            const show = $box.css('display') === 'none';
+            $box.toggle(show);
+            if (show) dialog.find('#cfg-paste-input').val('').trigger('focus');
+        });
+        dialog.find('#btn-cfg-paste-apply').on('click', run(async () => doImport(dialog.find('#cfg-paste-input').val())));
+        dialog.find('#btn-cfg-import').on('click', () => { if (!busy) dialog.find('#cfg-file-input').val('')[0].click(); });
+        dialog.find('#cfg-file-input').on('change', run(async function() {
+            const file = this.files && this.files[0];
+            if (!file) return;
+            if (file.size > SETTINGS_FILE_MAX_CHARS * 3) { say('error', '没有导入：文件太大了，不像是前端的设置文件', 4000); return; }
+            doImport(await file.text());
+        }));
+    };
 
     // 高楼层/大数据量下 localStorage 5MB 配额极易打满（纪要表尤甚）。
     // 内存快照优先；localStorage 仅作冷启动兜底，写入失败静默降级。
@@ -3100,7 +3631,7 @@ ${allTableNames.map(tName => {
         </div>
     `;
 }).join('')}
-</div></div><div style="display:flex; gap:10px; margin: 10px 0;">
+</div></div>${renderBackupSection()}<div style="display:flex; gap:10px; margin: 10px 0;">
                             <button class="acu-btn-block" id="btn-enter-sort" style="margin:0; flex:1; justify-content:center; font-weight:bold; padding:12px;">进入表格排序模式</button>
                         </div>
 
@@ -3326,6 +3857,7 @@ ${allTableNames.map(tName => {
             saveConfig();
             renderInterface(false);
         });
+        bindBackupSection(dialog);
         dialog.find('#btn-enter-sort').click(() => { dialog.remove(); toggleOrderEditMode(); });
         dialog.find('#dlg-close').click(() => { dialog.remove(); renderInterface(false); });
         // 点弹窗外面关闭和点「关闭」按钮一样要重绘一次：换主题等设置只即时改了主面板，
@@ -6808,14 +7340,9 @@ const checkRowChanged = (realIdx, row) => {
             const { $ } = getCore();
             const newOrder = [];
             $('.acu-nav-tabs-area .acu-nav-btn').each(function() { const t = $(this).attr('data-table'); if(t && t!==TAB_DASHBOARD) newOrder.push(t); });
-            // 隐藏表不渲染按钮，直接存 newOrder 会把它们从 savedOrder 剔除；
-            // 取消隐藏后会全部沉底。把仍存在但不在 DOM 序里的表按原相对顺序插回队尾。
-            // 用当前数据集合做存在性过滤，已删表不回插（免死名永久滞留存储）。
-            try {
-                // 存的顺序是表名，getTableData() 的键是 sheet_xxx，要按表名比
-                const knownTables = new Set(Object.keys(processJsonData(getTableData() || {})));
-                getSavedTableOrder().forEach(n => { if (!newOrder.includes(n) && knownTables.has(n)) newOrder.push(n); });
-            } catch (_) {}
+            // 这次页面上没有按钮的表（被隐藏的、别的角色卡才有的）按原来的相对顺序接在后面。
+            // V17.8.9 及以前只留当前聊天里有的表：在 A 卡排好顺序，到表格不同的 B 卡再排一次，A 卡的顺序就没了。
+            (getSavedTableOrder() || []).forEach(n => { if (typeof n === 'string' && !newOrder.includes(n) && newOrder.length < 500) newOrder.push(n); });
             saveTableOrder(newOrder);
             const newActionOrder = [];
             $('.acu-nav-actions-area .acu-action-btn').each(function() { if(this.id) newActionOrder.push(this.id); });
@@ -7262,7 +7789,9 @@ const checkRowChanged = (realIdx, row) => {
                         lastRawTableRef = null;
                         lastTableSetFingerprint = '';
                         renderInterface(true);
-                        if (window.toastr) window.toastr.error('保存失败，已回滚并刷新。');
+                        // 弹窗留着：里面是用户刚写的字，关掉就全没了（数据库正忙时会拒绝写入，过一会儿再点一次保存就行）
+                        if (window.toastr) window.toastr.error('保存失败，表格没有改动。写的内容还在弹窗里，可以稍后再点一次保存。');
+                        return;
                     }
                 }
             }
@@ -7522,6 +8051,8 @@ const checkRowChanged = (realIdx, row) => {
 
     const init = () => {
         if (isInitialized) return;
+        // 要赶在第一次读设置、第一次渲染之前：换了设备打开时，直接用酒馆里那一份画出来
+        try { syncSettingsOnLoad(); } catch (e) { console.warn('[ACU-UI] 随酒馆保存的设置没读成，先用本机的:', e); }
         addStyles();
         applyConfigStyles(getConfig());
 
@@ -7600,6 +8131,9 @@ const checkRowChanged = (realIdx, row) => {
              if (isInitialized) return;
              const { $ } = getCore();
              if (getCore().getDB()?.exportTableAsJson && $) {
+                  if (!syncCheckedOnLoad) {
+                      try { syncSettingsOnLoad(); applyConfigStyles(getConfig()); } catch (e) { console.warn('[ACU-UI] 随酒馆保存的设置没读成，先用本机的:', e); }
+                  }
                   renderInterface(true);
                  const api = getCore().getDB();
                  if (api.registerTableUpdateCallback) {

@@ -38,6 +38,7 @@ function makeEnv(failMode) {
     "const STORAGE_KEY_LAST_SNAPSHOT = 'acu_data_snapshot_v18_5';",
     'const DEFAULT_CONFIG = { theme: "aurora", allowTableEdit: false, fontSize: 13 };',
     'const applyConfigStyles = () => {};',
+    'const scheduleSettingsPush = () => {};',
     block,
     'const __peek = () => configCache;',
   ], '{ getConfig, saveConfig, __peek }');

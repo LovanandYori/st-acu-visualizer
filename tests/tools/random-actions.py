@@ -31,6 +31,10 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 </body></html>"""
 
 EXTRA = r"""
+// V17.8.10：酒馆的设置接口，让「设置随酒馆保存」也点得动
+{ const ext = {}, old = window.SillyTavern.getContext; window.__server = {};
+  window.SillyTavern.getContext = () => ({ ...old(), extensionSettings: ext, getRequestHeaders: () => ({}), saveSettingsDebounced: () => { window.__server = JSON.parse(JSON.stringify(ext)); } });
+  window.fetch = async () => ({ ok: true, json: async () => ({ settings: JSON.stringify({ extension_settings: window.__server }) }) }); }
 window.__busy = false;
 window.__errs = [];
 const __ce = console.error.bind(console);
