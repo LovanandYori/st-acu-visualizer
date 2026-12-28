@@ -108,6 +108,21 @@ section('[Y-2] 外来内容逐项核对');
   eq(p.getHiddenTables(), ['背包'], '被跳过的那一项，本机原来的不动');
 }
 
+section('[Y-2b] 角色卡分表方案（V17.9.1）也导得出、核对过才进来');
+{
+  const KEY = 'acu_card_sheet_toggler_v1';
+  const d = makeDevice(newServer(), 'a');
+  const plan = { autoApplyOnNewChat: false, cards: { 'char::a.png': { cardName: '甲', states: { sheet_b: 'off' }, names: { sheet_b: '背包' }, updatedAt: 5 }, 'char::old.png': { cardName: '旧', states: { sheet_b: 'freeze' }, updatedAt: 1 } } };
+  d.set(KEY, plan);
+  eq(JSON.parse(d.open().buildSettingsFile()).storage[KEY], plan, '原样导出，旧脚本存的（没有 names）也保持没有');
+  eq(JSON.parse(makeDevice(newServer(), 'b').open().buildSettingsFile()).storage[KEY], null, '没用过分表开关的导出 null');
+  const { items } = d.open().cleanSettings({ [KEY]: { autoApplyOnNewChat: 'x', evil: 1, cards: { constructor: plan.cards['char::a.png'], k: { cardName: 3, states: { a: 'boom', b: 'off' }, names: { b: 9, z: 'q' } }, none: { states: {} }, bad: 7 } } }, false);
+  const imp = (v) => { const e = makeDevice(newServer(), 'c'); e.set(KEY, plan); const p = e.open(); p.importSettings({ [KEY]: v }); return e.get(KEY); };
+  eq(Object.keys(imp({ autoApplyOnNewChat: true, cards: { n: plan.cards['char::a.png'] } }).cards), ['char::a.png', 'char::old.png', 'n'], '导入按卡合并，不冲掉本机的');
+  eq(imp(null), plan, '导入的文件里没有分表方案：本机的不动');
+  eq(clone(items[KEY]), { autoApplyOnNewChat: true, cards: { k: { cardName: '', states: { b: 'off' }, names: {}, updatedAt: 0 } } }, '认不出的状态、名字、卡都丢掉');
+}
+
 section('[Y-3] 导出 / 导入');
 {
   const a = makeDevice(newServer(), 'a').open();

@@ -2,7 +2,7 @@
     'use strict';
     
     const SCRIPT_ID = 'acu_visualizer_ui_v20_pagination';
-    const EXT_VERSION = '17.8.10'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
+    const EXT_VERSION = '17.9.1'; // 与 manifest.json version 同步；版本规则：patch 满10进 minor、双满10进 major
     const STORAGE_KEY_TABLE_ORDER = 'acu_table_order';
     const STORAGE_KEY_ACTION_ORDER = 'acu_action_order';
     const STORAGE_KEY_ACTIVE_TAB = 'acu_active_tab';
@@ -15,6 +15,8 @@
     const STORAGE_KEY_TABLE_STYLES = 'acu_table_styles';
     // 悬浮球位置（V17.8.1 新增）：{ side: 'left'|'right', y: 0~1 视口高度比例 }
     const STORAGE_KEY_FLOAT_BALL_POS = 'acu_float_ball_pos';
+    // 角色卡分表方案（V17.9.1）。沿用独立脚本「角色卡分表快捷开关」的键，原来记住的方案直接能用
+    const STORAGE_KEY_CARD_SHEETS = 'acu_card_sheet_toggler_v1';
 
     // HTML 转义工具(网络安全审查 deepseek-v4-pro):DB 表数据(表名/列名/单元格=角色卡/AI填表内容)
     // 模板插值原样拼 HTML 是存储型 XSS 面,统一转义 & < > " ' 五字符。
@@ -614,6 +616,21 @@
     const getHiddenTables = () => { if (hiddenTablesCache !== null) return [...hiddenTablesCache]; try { const v = JSON.parse(localStorage.getItem(STORAGE_KEY_HIDDEN_TABLES)) || []; hiddenTablesCache = v; return [...v]; } catch (e) { return []; } };
     const saveHiddenTables = (list) => { hiddenTablesCache = list ? [...list] : list; try { localStorage.setItem(STORAGE_KEY_HIDDEN_TABLES, JSON.stringify(list)); } catch (e) { console.error(e); } scheduleSettingsPush(); };
     // M-03 storage 事件同步：跨 tab 修改时失效对应缓存
+    // 从没用过分表开关时返回 null（导出 / 同步里就是「没设过」）
+    let cardSheetPlansCache = null;
+    const readStoredCardSheetPlans = () => {
+        if (cardSheetPlansCache) return cardSheetPlansCache;
+        try { cardSheetPlansCache = cleanCardSheetPlans(JSON.parse(localStorage.getItem(STORAGE_KEY_CARD_SHEETS))) || null; } catch (_) {}
+        return cardSheetPlansCache;
+    };
+    const getCardSheetPlans = () => readStoredCardSheetPlans() || { autoApplyOnNewChat: true, cards: {} };
+    // 返回是否写进了存储；写不进时留在内存里，这次打开页面期间照样生效
+    const saveCardSheetPlans = (plans) => {
+        cardSheetPlansCache = plans;
+        const saved = writeStorageText(STORAGE_KEY_CARD_SHEETS, JSON.stringify(plans));
+        scheduleSettingsPush();
+        return saved;
+    };
     try {
         window.addEventListener('storage', (e) => {
             if (!e || !e.key) return;
@@ -625,6 +642,7 @@
             else if (e.key === STORAGE_KEY_TABLE_ORDER) savedTableOrderCache = null;
             else if (e.key === STORAGE_KEY_ACTION_ORDER) savedActionOrderCache = null;
             else if (e.key === STORAGE_KEY_REVERSE_TABLES) reverseTablesCache = null;
+            else if (e.key === STORAGE_KEY_CARD_SHEETS) cardSheetPlansCache = null;
             else if (e.key === STORAGE_KEY_SYNC_META) mirrorSyncFromOtherTab();
         });
     } catch (_) {}
@@ -724,6 +742,19 @@
         return out;
     };
 
+    // 角色卡分表方案：{ autoApplyOnNewChat, cards: { 卡: { cardName, states: { 表key: on|off|freeze }, names: { 表key: 表名 }, updatedAt } } }
+    // names 是 V17.9.1 加的，独立脚本存的没有；有没有它决定 states 怎么解读（见 savedCardStates），所以没有就保持没有
+    const cleanCardPlan = (v) => {
+        if (!isPlainObj(v)) return undefined;
+        const states = cleanMap(v.states, cleanOneOf(['on', 'off', 'freeze']));
+        if (!states || !Object.keys(states).length) return undefined;
+        const out = { cardName: typeof v.cardName === 'string' ? v.cardName.slice(0, 200) : '', states };
+        if (isPlainObj(v.names)) out.names = cleanMap(v.names, (n, k) => (typeof n === 'string' && states[k] ? n.slice(0, 200) : undefined));
+        out.updatedAt = Number.isFinite(v.updatedAt) ? v.updatedAt : 0;
+        return out;
+    };
+    const cleanCardSheetPlans = (v) => (isPlainObj(v) ? { autoApplyOnNewChat: v.autoApplyOnNewChat !== false, cards: cleanMap(v.cards, cleanCardPlan) || {} } : undefined);
+
     // 每一项设置：怎么核对、怎么读现在生效的值、内存缓存怎么换。
     // deviceOnly = 跟屏幕大小有关，导出文件里有，但不随酒馆同步（电脑上拖出来的面板高度放到手机上没有意义）。
     // read 优先走内存缓存：浏览器存储满时，写不进去的新设置只在内存里，要拿到的是它。
@@ -736,6 +767,7 @@
         { key: STORAGE_KEY_REVERSE_TABLES, clean: cleanNames, read: () => getReverseOrderTables(), setCache: (v) => { reverseTablesCache = v; } },
         { key: STORAGE_KEY_HIDDEN_TABLES, clean: cleanNames, read: () => getHiddenTables(), setCache: (v) => { hiddenTablesCache = v; } },
         { key: STORAGE_KEY_TABLE_HEIGHTS, deviceOnly: true, clean: (v) => cleanMap(v, cleanNumber(200, 1500)), read: () => getTableHeights(), setCache: (v) => { tableHeightsCache = v; } },
+        { key: STORAGE_KEY_CARD_SHEETS, clean: cleanCardSheetPlans, read: () => readStoredCardSheetPlans(), setCache: (v) => { cardSheetPlansCache = v; } },
         {
             key: STORAGE_KEY_FLOAT_BALL_POS, deviceOnly: true, setCache: () => {},
             clean: (v) => (isPlainObj(v) && (v.side === 'left' || v.side === 'right') && Number.isFinite(v.y) ? { side: v.side, y: Math.min(1, Math.max(0, v.y)) } : undefined),
@@ -961,6 +993,12 @@
             const ui = next[STORAGE_KEY_UI_CONFIG];
             editHeld = !!ui && ui.allowTableEdit === true && !editBefore;
             if (ui || editBefore) next[STORAGE_KEY_UI_CONFIG] = { ...(ui || {}), allowTableEdit: editBefore };
+        }
+        // 分表方案按卡合并：别人的文件里没有的卡，本机记的留着
+        if (Object.prototype.hasOwnProperty.call(next, STORAGE_KEY_CARD_SHEETS)) {
+            const plans = next[STORAGE_KEY_CARD_SHEETS];
+            if (plans) next[STORAGE_KEY_CARD_SHEETS] = { ...plans, cards: { ...getCardSheetPlans().cards, ...plans.cards } };
+            else delete next[STORAGE_KEY_CARD_SHEETS];
         }
         const saved = writeSettings(next);
         scheduleSettingsPush();
@@ -2092,6 +2130,38 @@
                 .acu-edit-title { flex: 0 0 auto; margin: 0; padding: 20px 24px; font-size: 16px; font-weight: bold; color: var(--acu-text-main); border-bottom: 1px solid var(--acu-border); }
                 .acu-settings-content { flex: 1; overflow-y: auto; padding: 20px 24px; display: block; }
                 .acu-edit-textarea { width: 100%; flex: 1; min-height: 200px; max-height: 60vh; padding: 12px; border: 1px solid var(--acu-border); background-color: var(--acu-input-bg) !important; color: var(--acu-text-main) !important; border-radius: 6px; resize: vertical; box-sizing: border-box; font-size: 14px; line-height: 1.5; font-family: monospace; overflow-y: auto; }
+                /* 角色卡分表开关（V17.9.1）。fixed 遮罩的尺寸用 .acu-edit-overlay 的 100vw/100vh，不靠 inset:酒馆手机布局下 html 高度为 0 */
+                .acu-edit-dialog.acu-st-dialog { width: 92%; max-width: 560px; max-height: 86vh; max-height: 86dvh; font-size: 13px; }
+                .acu-st-dialog button { font-family: inherit; }
+                .acu-st-head { display: flex; justify-content: space-between; gap: 12px; padding: 16px 18px 10px; }
+                .acu-st-title { font-size: 15px; font-weight: bold; margin-bottom: 4px; overflow-wrap: anywhere; }
+                .acu-st-sub { font-size: 12px; line-height: 1.55; color: var(--acu-text-sub); overflow-wrap: anywhere; }
+                .acu-st-close { flex: 0 0 auto; width: 36px; height: 36px; margin: -6px -8px 0 0; background: transparent; border: none; color: var(--acu-text-sub); font-size: 16px; cursor: pointer; }
+                .acu-st-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 12px; border-bottom: 1px solid var(--acu-border); }
+                .acu-st-chip { padding: 7px 12px; border: 1px solid var(--acu-border); border-radius: 8px; background: var(--acu-btn-bg); color: var(--acu-text-main); font-size: 12px; cursor: pointer; }
+                .acu-st-chip:hover, .acu-st-freeze-btn:hover { background: var(--acu-btn-hover); }
+                .acu-st-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; }
+                .acu-st-warn { margin-top: 12px; padding: 9px 12px; border: 1px solid #d98a1f; border-radius: 8px; font-size: 12px; line-height: 1.55; }
+                .acu-st-row { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--acu-border); cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+                .acu-st-row:last-child { border-bottom: none; }
+                .acu-st-info { flex: 1; min-width: 0; }
+                .acu-st-row-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 14px; font-weight: bold; }
+                .acu-st-row-name small { font-size: 11px; font-weight: normal; color: var(--acu-text-sub); }
+                .acu-st-cols { margin-top: 2px; font-size: 11px; color: var(--acu-text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .acu-st-row.is-off .acu-st-info { opacity: 0.55; }
+                .acu-st-freeze-btn { flex: 0 0 auto; padding: 6px 9px; border: 1px solid var(--acu-border); border-radius: 8px; background: transparent; color: var(--acu-text-sub); font-size: 11px; cursor: pointer; }
+                .acu-st-freeze-btn.active { color: var(--acu-text-main); border-color: var(--acu-text-main); }
+                .acu-st-switch { flex: 0 0 auto; position: relative; width: 40px; height: 22px; padding: 0; border: 1px solid var(--acu-text-sub); border-radius: 22px; background: transparent; cursor: pointer; transition: background 0.15s; }
+                .acu-st-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--acu-text-sub); transition: transform 0.15s, background 0.15s; }
+                .acu-st-row:not(.is-off) .acu-st-switch::after { transform: translateX(18px); }
+                .acu-st-row.is-on .acu-st-switch { background: var(--acu-text-main); border-color: var(--acu-text-main); }
+                .acu-st-row.is-on .acu-st-switch::after { background: var(--acu-bg-panel); }
+                .acu-st-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px 18px 14px; border-top: 1px solid var(--acu-border); }
+                .acu-st-auto { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 12px; cursor: pointer; }
+                .acu-st-auto input { margin: 0; }
+                .acu-st-status { flex: 1 0 100%; min-height: 1.5em; font-size: 12px; line-height: 1.5; color: var(--acu-text-sub); overflow-wrap: anywhere; }
+                .acu-st-status[data-tone="ok"] { color: var(--acu-text-main); }
+                .acu-st-status[data-tone="warn"] { color: #d9534f; }
                 .acu-dialog-btns { flex: 0 0 auto; display: flex; justify-content: center; gap: 20px; padding: 16px 24px; border-top: 1px solid var(--acu-border); background: var(--acu-bg-panel); }
                 .acu-dialog-btn { background: none; border: none; cursor: pointer; font-size: 14px; font-weight: bold; display: flex; align-items: center; gap: 6px; color: var(--acu-text-sub); transition: color 0.2s; }
                 .acu-order-controls { display: none; width: 100%; text-align: center; background: var(--acu-table-head); padding: 5px; margin-bottom: 5px; border-radius: 4px; border: 1px dashed var(--acu-border); }
@@ -3596,6 +3666,8 @@
                                 </div>
                             </div>
 </div></div><div class="acu-section-header" data-target="sec-table-mgmt"><div class="acu-section-title"><i class="fa-solid fa-table"></i> 表格管理</div><i class="fa-solid fa-chevron-right acu-section-icon"></i></div><div class="acu-section-content" id="sec-table-mgmt"><div class="acu-settings-group">
+<button type="button" class="acu-btn-block" id="btn-card-sheets" style="margin:12px 0 4px; padding:12px; gap:8px; font-weight:bold;"><i class="fa-solid fa-sliders"></i><span>角色卡分表开关</span></button>
+<div class="acu-label-sub" style="padding-bottom:10px; line-height:1.6; border-bottom:1px dashed var(--acu-border);">每张角色卡单独决定开哪几张表。关掉的表数据库不再填，也不发给 AI；下面的小眼睛只是在前端里藏起来。</div>
 <div class="acu-control-row" style="border-bottom:none; padding-bottom:5px;">
     <div class="acu-label-col">
         <span class="acu-label-main">允许手动编辑表格 <span id="hint-edit-lock" style="font-size:11px;color:var(--acu-text-sub);font-weight:normal;margin-left:5px;display:${config.allowTableEdit ? 'none' : 'inline'}">关闭时仅可查看</span></span>
@@ -3858,6 +3930,7 @@ ${allTableNames.map(tName => {
             renderInterface(false);
         });
         bindBackupSection(dialog);
+        dialog.find('#btn-card-sheets').on('click', () => openCardSheetPanel());
         dialog.find('#btn-enter-sort').click(() => { dialog.remove(); toggleOrderEditMode(); });
         dialog.find('#dlg-close').click(() => { dialog.remove(); renderInterface(false); });
         // 点弹窗外面关闭和点「关闭」按钮一样要重绘一次：换主题等设置只即时改了主面板，
@@ -7825,6 +7898,445 @@ const checkRowChanged = (realIdx, row) => {
 
     
     
+    // ───────── 角色卡分表开关（V17.9.1）─────────
+    // 全局只放一份完整的表格模板，每张角色卡各自决定开哪几张：关掉的表数据库不再填、也不再发给 AI。
+    // 源自独立的酒馆助手脚本「数据库·角色卡分表快捷开关」（Gemini Custom Helper），沿用它的存储键，原来记住的方案直接能用。
+    // 做法：拿数据库的模板拼一份给「当前聊天」用（importTemplateFromData 的 scope:'chat'），全局模板一个字不动。
+    // 关掉的表由数据库隐藏保留，再打开时数据会回来。并进来时改掉的几件事（都在数据库 2.2.2 上复现过）：
+    //   · 以「当前聊天的模板」为底、只增减要开关的表。原来每次都从全局模板重拼，本聊天自己加的表、改过的说明和频率全丢；
+    //   · 每次改动记着是给哪张卡、哪个聊天的，轮到它时人已经切走就作废，不会落到别的卡头上；
+    //   · 数据库没接受（正在填表 / 报错）时开关弹回真实状态，也不记进这张卡的方案；
+    //   · 模板自带的初始行照样交给数据库当种子，新聊天不会从空表开始。
+    const CARD_SHEET_AUTO_DELAY_MS = 900;
+    const CARD_SHEET_AUTO_RETRY_MS = 3000;
+    const CARD_SHEET_AUTO_MAX_TRIES = 40;     // 数据库在填第一轮表时会一直忙，约两分钟内补上
+    // 预设按表名认。同一张表在不同模板里叫法不同（「主角信息」/「主角信息表」），比较前去掉结尾的「表」
+    const CARD_SHEET_STORY = [['全局数据'], ['主角信息'], ['重要角色', '重要人物'], ['纪要']];
+    const CARD_SHEET_CORE = [...CARD_SHEET_STORY, ['主角技能', '技能']];
+    const CARD_SHEET_STATE_TEXT = { on: '启用', freeze: '停更，数据保留', off: '已关闭' };
+
+    const cardSheetToast = (type, msg, timeOut = 3500) => {
+        try { if (window.toastr) window.toastr[type](String(msg), '', { timeOut }); } catch (e) { console.warn('[ACU-UI] 提示没弹出来:', e); }
+    };
+    const cloneJson = (v) => JSON.parse(JSON.stringify(v));
+    const canonSheetName = (v) => cellText(v).normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+
+    // 现在开着的是哪张卡的哪个聊天。没有打开聊天时返回 null；hasChat = 里面已经有消息（没有消息时数据库不接受模板）
+    const getCurrentCard = () => {
+        let ctx = null;
+        try { ctx = getHostCtx(); } catch (_) {}
+        if (!ctx || isNoChatOpen(ctx)) return null;
+        const chatId = cellText(typeof ctx.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : ctx.chatId);
+        if (!chatId) return null;
+        const base = { chatId, hasChat: Array.isArray(ctx.chat) && ctx.chat.length > 0 };
+        if (ctx.groupId) {
+            const g = Array.isArray(ctx.groups) ? ctx.groups.find(x => String(x && x.id) === String(ctx.groupId)) : null;
+            return { ...base, key: `group::${ctx.groupId}`, name: (g && g.name) || '群聊' };
+        }
+        const id = ctx.characterId;
+        const ch = (id === undefined || id === null || id === '') ? null : (ctx.characters && ctx.characters[Number(id)]);
+        if (!ch) return null;
+        const avatar = ch.avatar || ch.name || String(id);
+        return { ...base, key: `char::${avatar}`, name: ch.name || avatar };
+    };
+
+    const sheetFrequency = (raw) => (raw && raw.updateConfig ? raw.updateConfig.updateFrequency : undefined);
+    // 很老的模板里 0 表示「跟随全局」，数据库认 mate.updateConfigUiSentinel 来区分；先照它的规矩换成新写法，否则「停更」会被当成「跟随全局」
+    const readTemplate = (scope) => {
+        const tpl = getCore().getDB().getTableTemplate({ scope });
+        if (!isPlainObj(tpl)) return null;
+        const mate = isPlainObj(tpl.mate) ? tpl.mate : (tpl.mate = { type: 'chatSheets', version: 1 });
+        const keys = Object.keys(tpl).filter(k => k.startsWith('sheet_') && isPlainObj(tpl[k]) && Array.isArray(tpl[k].content));
+        if (mate.updateConfigUiSentinel !== -1) {
+            keys.forEach((k) => {
+                const uc = tpl[k].updateConfig;
+                if (!isPlainObj(uc)) return;
+                uc.uiSentinel = -1;
+                ['contextDepth', 'updateFrequency', 'batchSize', 'skipFloors'].forEach((f) => { if (uc[f] === 0) uc[f] = -1; });
+            });
+            mate.updateConfigUiSentinel = -1;
+        }
+        const sheets = keys.map((key, i) => {
+            const raw = tpl[key], order = Number(raw.orderNo);
+            return { key, name: cellText(raw.name || key).trim(), canon: canonSheetName(raw.name || key), order: Number.isFinite(order) ? order : 1000 + i, raw };
+        }).sort((a, b) => a.order - b.order);
+        return { mate, sheets };
+    };
+    // 全局模板里的每张表对应当前聊天里的哪一张：先按名字（新聊天里数据库会重编 key），名字对不上再按 key（用户在本聊天里改了表名）
+    const matchChatSheets = (globalSheets, chatSheets) => {
+        const matched = new Map(), used = new Set();
+        const take = (g, c) => { if (c && !used.has(c)) { matched.set(g.key, c); used.add(c); } };
+        globalSheets.forEach(g => take(g, chatSheets.find(c => c.canon === g.canon)));
+        globalSheets.forEach((g) => { if (!matched.has(g.key)) take(g, chatSheets.find(c => c.key === g.key && !used.has(c))); });
+        return { matched, own: chatSheets.filter(c => !used.has(c)) };
+    };
+    // 全局模板里本来就停更的表，默认状态就是停更
+    const defaultSheetState = (g) => (sheetFrequency(g.raw) === 0 ? 'freeze' : 'on');
+    const readCardSheetView = () => {
+        const globalTpl = readTemplate('global');
+        if (!globalTpl || !globalTpl.sheets.length) return null;
+        const chatTpl = readTemplate('chat') || globalTpl;
+        const { matched, own } = matchChatSheets(globalTpl.sheets, chatTpl.sheets);
+        const states = {};
+        globalTpl.sheets.forEach((g) => {
+            const c = matched.get(g.key);
+            states[g.key] = !c ? 'off' : (sheetFrequency(c.raw) === 0 ? 'freeze' : 'on');
+        });
+        return { globalTpl, chatTpl, matched, own, states };
+    };
+
+    // ── 每张卡记住的方案 ──
+    // 只记和默认不同的表；names 用来在换了全局模板、key 变了之后按名字对回来（旧脚本存的没有 names，是全部表都记）
+    const savedCardStates = (cardKey, sheets) => {
+        const entry = getCardSheetPlans().cards[cardKey];
+        if (!isPlainObj(entry) || !isPlainObj(entry.states)) return null;
+        const out = {};
+        sheets.forEach((g) => {
+            const byName = entry.names ? Object.keys(entry.names).find(k => canonSheetName(entry.names[k]) === g.canon) : undefined;
+            const st = entry.states[byName === undefined ? g.key : byName];
+            out[g.key] = (CARD_SHEET_STATE_TEXT[st] && (entry.names || st !== 'on')) ? st : defaultSheetState(g);
+        });
+        return out;
+    };
+    const rememberCardStates = (card, sheets, states) => {
+        const plans = getCardSheetPlans();
+        const old = plans.cards[card.key];
+        const next = { cardName: card.name, states: {}, names: {}, updatedAt: Date.now() };
+        // 换过全局模板：现在这份里没有的表，原来记的留着
+        if (old && old.names) {
+            Object.keys(old.names).forEach((k) => {
+                if (sheets.some(g => g.key === k || g.canon === canonSheetName(old.names[k]))) return;
+                next.states[k] = old.states[k];
+                next.names[k] = old.names[k];
+            });
+        }
+        sheets.forEach((g) => {
+            if (states[g.key] === defaultSheetState(g)) return;
+            next.states[g.key] = states[g.key];
+            next.names[g.key] = g.name;
+        });
+        const cards = { ...plans.cards };
+        if (Object.keys(next.states).length) cards[card.key] = next; else delete cards[card.key];
+        return saveCardSheetPlans({ ...plans, cards });
+    };
+    const sameSheetStates = (sheets, a, b) => sheets.every(g => a[g.key] === b[g.key]);
+
+    // 「检定建议表」关掉后，别的表的说明里那两句引用它的话也拿掉，免得 AI 去找一张不存在的表
+    const CARD_SHEET_CHECK_NAME = '检定建议表';
+    const dropCheckTableHints = (note) => note
+        .replace(/\n?- 检定建议表只能引用本表或重要角色表中已存在的基础属性\/特有属性。/g, '')
+        .replace(/检定建议表可引用本表的基础属性\/特有属性进行普通检定或对抗检定。/g, '');
+
+    // 拼出要交给数据库的聊天模板。fresh = 对得上的表也换成全局模板里的写法（「重新同步」用）
+    const buildCardSheetTemplate = (view, states, fresh) => {
+        const { globalTpl, chatTpl, matched } = view;
+        const checkOff = globalTpl.sheets.some(g => g.name === CARD_SHEET_CHECK_NAME && states[g.key] === 'off');
+        const globalOf = new Map([...matched].map(([gKey, c]) => [c, globalTpl.sheets.find(g => g.key === gKey)]));
+        const list = chatTpl.sheets.map(c => ({ c, g: globalOf.get(c) || null })).filter(x => !x.g || states[x.g.key] !== 'off');
+        // 新打开的表插到它在全局模板里的前一张后面
+        globalTpl.sheets.forEach((g, i) => {
+            if (states[g.key] === 'off' || matched.has(g.key)) return;
+            let at = 0;
+            for (let p = i - 1; p >= 0 && !at; p--) at = list.findIndex(x => x.g === globalTpl.sheets[p]) + 1;
+            list.splice(at, 0, { c: null, g });
+        });
+        const out = { mate: cloneJson(fresh ? globalTpl.mate : chatTpl.mate) };
+        const names = [];
+        list.forEach(({ c, g }, i) => {
+            const copy = cloneJson((c && !(fresh && g)) ? c.raw : g.raw);
+            // 对得上的表沿用聊天里的 key；新打开的用全局的，和聊天里别的表撞了就换一个（数据库会按表名重新定）
+            let key = c ? c.key : g.key;
+            while (out[key] || (!c && chatTpl.sheets.some(s => s.key === key))) key += '_n';
+            copy.uid = key;
+            copy.orderNo = i;
+            // 聊天模板的 content 里可能带着当时的数据行，不能当模板交回去；初始行只取全局模板里的（数据库当种子用，已有数据的表不受影响）
+            const head = copy.content[0] || ['row_id'];
+            const rows = g && JSON.stringify(g.raw.content[0]) === JSON.stringify(head) ? g.raw.content.slice(1) : [];
+            copy.content = [head, ...cloneJson(rows)];
+            if (g) {
+                if (!isPlainObj(copy.updateConfig)) copy.updateConfig = { uiSentinel: -1, contextDepth: -1, updateFrequency: -1, batchSize: -1, skipFloors: -1, groupId: -1 };
+                const uc = copy.updateConfig;
+                if (states[g.key] === 'freeze') uc.updateFrequency = 0;
+                else if (uc.updateFrequency === 0) uc.updateFrequency = sheetFrequency(g.raw) || -1;
+            }
+            if (isPlainObj(copy.sourceData) && typeof copy.sourceData.note === 'string') {
+                const full = g && g.raw.sourceData && typeof g.raw.sourceData.note === 'string' ? g.raw.sourceData.note : null;
+                if (full !== null && copy.sourceData.note === dropCheckTableHints(full)) copy.sourceData.note = full;
+                if (checkOff) copy.sourceData.note = dropCheckTableHints(copy.sourceData.note);
+            }
+            out[key] = copy;
+            names.push(copy.name);
+        });
+        return { template: out, names };
+    };
+
+    // ── 关掉的表有没有被别的表的动态查询用到 ──
+    const CARD_SHEET_QUERY_PATTERNS = [
+        /\{\[sql\s+(["'])([\s\S]*?)\1(?:\s+as\s+\w+)?\s*\]\}/gi,
+        /\{\[(db)\.([\s\S]*?)\]\}/gi,
+        /<if\s+(?:db|sql)\s*=\s*(["'])([\s\S]*?)\1/gi
+    ];
+    const isNameChar = (ch) => !!ch && /[\p{L}\p{N}_]/u.test(ch);
+    // 整个词才算：「技能表」不能在「主角技能表」里被认出来。中文没有 \b 可用，自己看两边的字
+    const mentionsName = (text, name) => {
+        const t = text.toLowerCase(), n = name.toLowerCase();
+        for (let i = t.indexOf(n); i > -1; i = t.indexOf(n, i + 1)) {
+            if (!isNameChar(t[i - 1]) && !isNameChar(t[i + n.length])) return true;
+        }
+        return false;
+    };
+    const sheetQueryText = (raw) => {
+        const sd = raw.sourceData || {};
+        const text = [sd.note, sd.initNode, sd.insertNode, sd.updateNode, sd.deleteNode, raw.updateConfig && raw.updateConfig.sendRowsSqlTemplate].filter(v => typeof v === 'string').join('\n');
+        return CARD_SHEET_QUERY_PATTERNS.map(re => [...text.matchAll(re)].map(m => m[2]).join('\n')).join('\n');
+    };
+    const sheetQueryNames = (g) => {
+        const sd = g.raw.sourceData || {};
+        const ddl = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([^\s"`\](]+)/i.exec(cellText(sd.ddl));
+        return [g.name, g.key, ddl && ddl[1], ...(Array.isArray(sd.tableAliases) ? sd.tableAliases : [])].map(v => cellText(v).trim()).filter(Boolean);
+    };
+    const findBrokenSheetQueries = (view, states) => {
+        const off = view.globalTpl.sheets.filter(g => states[g.key] === 'off').map(g => ({ g, names: sheetQueryNames(g) }));
+        const out = [];
+        if (!off.length) return out;
+        view.globalTpl.sheets.filter(g => states[g.key] !== 'off').forEach((g) => {
+            const text = sheetQueryText((view.matched.get(g.key) || g).raw);
+            if (!text.trim()) return;
+            off.forEach((o) => { if (o.names.some(n => mentionsName(text, n))) out.push(`「${g.name}」会查询「${o.g.name}」`); });
+        });
+        return out;
+    };
+
+    // ── 交给数据库 ──
+    // 返回 { ok } / { ok:false, switched } / { ok:false, error }
+    const applyCardSheets = async (job) => {
+        const api = getCore().getDB();
+        if (!api || typeof api.getTableTemplate !== 'function' || typeof api.importTemplateFromData !== 'function') return { ok: false, error: '数据库还没加载好，或者版本太旧' };
+        const stillHere = () => { const c = getCurrentCard(); return !!c && c.key === job.card.key && c.chatId === job.card.chatId; };
+        if (!stillHere()) return { ok: false, switched: true };
+        if (typeof api.isTableFillInProgress === 'function' && api.isTableFillInProgress()) return { ok: false, error: '数据库正在填表，等这一轮填完再切换' };
+        const view = readCardSheetView();
+        if (!view) return { ok: false, error: '读不到全局表格模板' };
+        const { template, names } = buildCardSheetTemplate(view, job.states, job.fresh);
+        if (!names.length) return { ok: false, error: '至少要留一张表' };
+        let res;
+        try {
+            // dataMode:'seed' = 数据库自己「切换本聊天模板」用的方式：模板里的行只当初始数据，不碰已有数据
+            res = await api.importTemplateFromData(template, { scope: 'chat', presetName: `${job.card.name}-分表`, dataMode: 'seed' });
+        } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
+        if (!res || !res.success) return { ok: false, switched: !stillHere(), error: (res && (res.error || res.message)) || '数据库没有说明原因' };
+        if (stillHere() && typeof api.syncWorldbookEntries === 'function') {
+            try { await api.syncWorldbookEntries({ createIfNeeded: true }); } catch (_) {}
+        }
+        return { ok: true, count: names.length, warning: res.warning || '', remembered: job.remember === false || rememberCardStates(job.card, view.globalTpl.sheets, job.states) };
+    };
+    // 一次只跑一个；连点时中间的几下合并，只提交最后的样子
+    let cardSheetRunning = false;
+    let cardSheetNext = null;
+    const submitCardSheets = (job) => {
+        cardSheetNext = job;
+        if (cardSheetRunning) return;
+        cardSheetRunning = true;
+        (async () => {
+            try {
+                while (cardSheetNext) {
+                    const cur = cardSheetNext;
+                    cardSheetNext = null;
+                    let r;
+                    try { r = await applyCardSheets(cur); } catch (e) { console.error('[ACU-UI] 分表开关应用失败:', e); r = { ok: false, error: (e && e.message) || String(e) }; }
+                    if (!cardSheetNext) cur.done(r);
+                }
+            } finally { cardSheetRunning = false; }
+        })();
+    };
+
+    // ── 同一张卡开新聊天时自动套用 ──
+    let cardSheetAutoTimer = null;
+    let cardSheetAutoDone = '';   // 已经套过（或用户手动动过）的聊天，不再替他改
+    const cardChatKey = (card) => `${card.key}\n${card.chatId}`;
+    const scheduleCardSheetAuto = (delay = CARD_SHEET_AUTO_DELAY_MS, tries = 0) => {
+        if (cardSheetAutoTimer) clearTimeout(cardSheetAutoTimer);
+        cardSheetAutoTimer = setTimeout(() => { cardSheetAutoTimer = null; runCardSheetAuto(tries); }, delay);
+    };
+    const runCardSheetAuto = (tries) => {
+        const again = (why) => {
+            if (tries + 1 < CARD_SHEET_AUTO_MAX_TRIES) scheduleCardSheetAuto(CARD_SHEET_AUTO_RETRY_MS, tries + 1);
+            else if (why) cardSheetToast('warning', `这张卡的分表方案没能自动套用：${why}。可以在「全能设置 → 表格管理 → 角色卡分表开关」里手动点一次。`, 6000);
+        };
+        try {
+            const plans = getCardSheetPlans();
+            const card = getCurrentCard();
+            // 没有开场白的卡：聊天里还没有消息，数据库不接受模板，等第一条消息的事件再来
+            if (!plans.autoApplyOnNewChat || !card || !card.hasChat || !plans.cards[card.key] || cardSheetAutoDone === cardChatKey(card)) return;
+            // 只管新聊天：已经聊起来的，表是什么样由用户自己定
+            const aiFloors = (getHostChat() || []).filter(m => m && !m.is_user && !m.is_system).length;
+            if (aiFloors > 1) return;
+            const api = getCore().getDB();
+            if (!api || typeof api.getTableTemplate !== 'function') { again('数据库没有加载'); return; }
+            if (cardSheetRunning) { again(''); return; }
+            const view = readCardSheetView();
+            const want = view && savedCardStates(card.key, view.globalTpl.sheets);
+            if (!want) { if (!view) again('读不到全局表格模板'); return; }
+            if (sameSheetStates(view.globalTpl.sheets, want, view.states)) { cardSheetAutoDone = cardChatKey(card); return; }
+            submitCardSheets({
+                card, states: want, remember: false,
+                done: (r) => {
+                    if (r.switched) return;
+                    if (!r.ok) { again(r.error); return; }
+                    cardSheetAutoDone = cardChatKey(card);
+                    cardSheetToast('success', `新聊天已套用「${card.name}」的分表方案，启用 ${r.count} 张表`, 3000);
+                }
+            });
+        } catch (e) { console.warn('[ACU-UI] 新聊天套用分表方案失败:', e); again(''); }
+    };
+
+    // 原来的独立脚本还开着：替它收掉扩展菜单里的入口和切聊天的监听，免得两边各套一次。它在酒馆助手里的按钮收不掉，提醒用户关脚本
+    const retireStandaloneSheetToggler = () => {
+        const w = window.parent || window;
+        const cleanup = w.__ACU_SHEET_TOGGLER_CLEANUP__;
+        if (typeof cleanup !== 'function') return;
+        try { cleanup(); } catch (e) { console.warn('[ACU-UI] 收起旧的分表开关脚本时出错:', e); }
+        try { delete w.__ACU_SHEET_TOGGLER_CLEANUP__; delete w.ACUCardSheetToggler; } catch (_) {}
+        cardSheetToast('info', '「角色卡分表开关」已经并进可视化前端（全能设置 → 表格管理），原来的方案都在。请在酒馆助手里把那个旧脚本关掉或删掉。', 8000);
+    };
+
+    let closeCardSheetPanel = () => {};
+    // 切聊天：面板是上一张卡的，关掉；再看新聊天要不要套方案
+    const onCardSheetChatChanged = () => {
+        closeCardSheetPanel();
+        retireStandaloneSheetToggler();
+        scheduleCardSheetAuto();
+    };
+
+    const openCardSheetPanel = () => {
+        const { $ } = getCore();
+        retireStandaloneSheetToggler();
+        const api = getCore().getDB();
+        if (!api || typeof api.getTableTemplate !== 'function' || typeof api.importTemplateFromData !== 'function') { cardSheetToast('error', '数据库还没加载好，或者版本太旧，用不了分表开关。'); return; }
+        const card = getCurrentCard();
+        if (!card || !card.hasChat) { cardSheetToast('warning', card ? '这个聊天里还没有消息，发出第一条之后再来设置。' : '先打开一张角色卡的聊天，再来设置分表。'); return; }
+        let view = readCardSheetView();
+        if (!view) { cardSheetToast('error', '读不到全局表格模板，请先在数据库里导入一份。'); return; }
+        const sheets = view.globalTpl.sheets;
+        let states = { ...view.states };
+        const saved = savedCardStates(card.key, sheets);
+        const config = getConfig();
+        const ownNames = view.own.map(s => `「${s.name}」`).join('');
+        const chip = (act, text) => `<button type="button" class="acu-st-chip" data-act="${act}">${text}</button>`;
+
+        $('.acu-edit-overlay').remove();
+        const dialog = $(`
+            <div class="acu-edit-overlay${overlayThemeClass(config.theme)}">
+                <div class="acu-edit-dialog acu-theme-${config.theme} acu-st-dialog">
+                    <div class="acu-st-head">
+                        <div>
+                            <div class="acu-st-title">分表开关 · ${escapeHtml(card.name)}</div>
+                            <div class="acu-st-sub">点一行开或关。当前聊天马上生效，全局模板不变；关掉的表数据会留着，再打开就回来。${ownNames ? `这个聊天自己的${escapeHtml(ownNames)}不受影响。` : ''}</div>
+                        </div>
+                        <button type="button" class="acu-st-close" title="关闭" aria-label="关闭"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                    <div class="acu-st-chips">
+                        ${chip('all', '全部开启')}${chip('core', '核心表（含技能）')}${chip('story', '纯剧情表')}${saved && !sameSheetStates(sheets, saved, states) ? chip('saved', '套用这张卡上次的') : ''}
+                    </div>
+                    <div class="acu-st-body"><div class="acu-st-warn" style="display:none"></div><div class="acu-st-list"></div></div>
+                    <div class="acu-st-foot">
+                        <label class="acu-st-auto"><input type="checkbox" ${getCardSheetPlans().autoApplyOnNewChat ? 'checked' : ''}><span>这张卡开新聊天时自动套用</span></label>
+                        <button type="button" class="acu-st-chip" data-act="resync">按全局模板重新同步</button>
+                        <div class="acu-st-status" role="status"></div>
+                    </div>
+                </div>
+            </div>
+        `);
+        const alive = () => dialog[0].isConnected;
+        const close = () => { closeCardSheetPanel = () => {}; if (alive()) { dialog.remove(); renderInterface(false); } };
+        closeCardSheetPanel = close;
+        const setStatus = (text, tone = '') => dialog.find('.acu-st-status').text(text).attr('data-tone', tone);
+        const countText = () => `已启用 ${sheets.filter(g => states[g.key] !== 'off').length} / ${sheets.length} 张表`;
+
+        const render = () => {
+            const broken = findBrokenSheetQueries(view, states);
+            dialog.find('.acu-st-warn').toggle(broken.length > 0).text(broken.length ? `${broken.join('，')}，关掉后查不到内容，建议两张一起开或一起关。` : '');
+            dialog.find('.acu-st-list').html(sheets.map((g, i) => {
+                const st = states[g.key];
+                const cols = (g.raw.content[0] || []).filter(h => h && h !== 'row_id').map(cellText);
+                return `<div class="acu-st-row is-${st}" data-i="${i}">
+                    <div class="acu-st-info"><div class="acu-st-row-name"><span>${escapeHtml(g.name)}</span><small>${CARD_SHEET_STATE_TEXT[st]}</small></div><div class="acu-st-cols">${escapeHtml(cols.join(' / '))}</div></div>
+                    <button type="button" class="acu-st-freeze-btn${st === 'freeze' ? ' active' : ''}" title="保留这张表的数据给 AI 看，但不再自动填写">${st === 'freeze' ? '恢复填表' : '只停更'}</button>
+                    <button type="button" class="acu-st-switch" role="switch" aria-checked="${st !== 'off'}" aria-label="${escapeHtml(g.name)}"></button>
+                </div>`;
+            }).join(''));
+        };
+        const commit = (fresh = false) => {
+            cardSheetAutoDone = cardChatKey(card);
+            setStatus('正在同步到当前聊天…', 'busy');
+            submitCardSheets({
+                card, states: { ...states }, fresh,
+                done: (r) => {
+                    if (!r.ok && !r.switched) cardSheetToast('warning', `分表开关没有生效：${r.error}`, 4500);
+                    if (r.ok && !r.remembered) cardSheetToast('warning', '浏览器存储满了，这张卡的分表方案没能记住：当前聊天已经生效，但刷新后新聊天不会自动套用。', 6000);
+                    if (!alive()) return;
+                    // 不管成没成，都以数据库里现在的样子为准重画
+                    try { const v = readCardSheetView(); if (v) { view = v; sheets.forEach((g) => { if (v.states[g.key]) states[g.key] = v.states[g.key]; }); } } catch (_) {}
+                    render();
+                    if (r.ok) setStatus(r.warning || (r.remembered ? `已生效，${countText()}` : '已生效，但浏览器存储满了，没能记住'), r.warning || !r.remembered ? 'warn' : 'ok');
+                    else setStatus(r.switched ? '聊天已经切换，没有改动' : `没有生效：${r.error}`, 'warn');
+                }
+            });
+        };
+        // 改完画出来并提交；全关掉是不允许的
+        const change = (next) => {
+            if (!view.own.length && sheets.every(g => next[g.key] === 'off')) { cardSheetToast('warning', '至少要留一张表。'); return; }
+            states = next;
+            render();
+            commit();
+        };
+        const usePreset = (groups) => {
+            const base = (g) => g.canon.replace(/表$/, '');
+            const missing = groups.filter(names => !sheets.some(g => names.includes(base(g))));
+            if (missing.length === groups.length) { cardSheetToast('warning', '这份模板里没有认得出来的表，请手动勾选。'); return; }
+            const next = {};
+            sheets.forEach((g) => {
+                const keep = groups.some(names => names.includes(base(g)));
+                next[g.key] = !keep ? 'off' : (states[g.key] === 'off' ? defaultSheetState(g) : states[g.key]);
+            });
+            if (missing.length) cardSheetToast('info', `这份模板里没找到：${missing.map(n => n[0]).join('、')}。其余的已经开好。`, 4500);
+            change(next);
+        };
+
+        dialog.find('.acu-st-chips').on('click', '[data-act]', function() {
+            const act = this.getAttribute('data-act');
+            if (act === 'core') usePreset(CARD_SHEET_CORE);
+            else if (act === 'story') usePreset(CARD_SHEET_STORY);
+            else if (act === 'saved') change({ ...saved });
+            else change(Object.fromEntries(sheets.map(g => [g.key, defaultSheetState(g)])));
+        });
+        dialog.find('.acu-st-list').on('click', '.acu-st-row', function(e) {
+            const g = sheets[Number(this.getAttribute('data-i'))], st = states[g.key];
+            const next = $(e.target).closest('.acu-st-freeze-btn').length ? (st === 'freeze' ? 'on' : 'freeze') : (st === 'off' ? defaultSheetState(g) : 'off');
+            change({ ...states, [g.key]: next });
+        });
+        dialog.find('.acu-st-auto input').on('change', function() { saveCardSheetPlans({ ...getCardSheetPlans(), autoApplyOnNewChat: this.checked }); });
+        // 会盖掉本聊天里对这些表的改动，点两下才算
+        let resyncArmed = null;
+        dialog.find('[data-act="resync"]').on('click', function() {
+            const $b = $(this);
+            if (!resyncArmed) {
+                $b.text('会盖掉本聊天对这些表的改动，再点一次');
+                resyncArmed = setTimeout(() => { resyncArmed = null; $b.text('按全局模板重新同步'); }, 4000);
+                return;
+            }
+            clearTimeout(resyncArmed);
+            resyncArmed = null;
+            $b.text('按全局模板重新同步');
+            commit(true);
+        });
+        dialog.find('.acu-st-close').on('click', close);
+        bindBackdropClose(dialog, close);
+        $('body').append(dialog);
+        render();
+        setStatus(countText());
+    };
+
     const showDashSlotSettings = (slotId) => {
         const { $ } = getCore();
         const config = getConfig();
@@ -8155,6 +8667,9 @@ const checkRowChanged = (realIdx, row) => {
                  }
                  isInitialized = true;
                  scheduleOverdueCheck(2500);
+                 // 独立脚本可能比前端晚加载，隔一会儿再看两次
+                 [0, 5000, 20000].forEach(ms => setTimeout(retireStandaloneSheetToggler, ms));
+                 scheduleCardSheetAuto(1500);
                  // 修复串表：cachedTableData 是前端侧的深拷贝缓存，DB 内部 currentJsonTableData_ACU
                  // 在切换聊天时会被替换为新聊天的数据，但前端缓存不会自动失效；renderInterface(false)
                  // 走缓存路径，会把旧聊天的表显示到新聊天里。
@@ -8180,6 +8695,7 @@ const checkRowChanged = (realIdx, row) => {
                          if (evSrc && typeof evSrc.on === 'function' && evTypes && evTypes.CHAT_CHANGED) {
                              evSrc.on(evTypes.CHAT_CHANGED, () => {
                                  chatEpoch++;
+                                 onCardSheetChatChanged();
                                  stopFillPoll();
                                  stopCatchupPoll(); // 切聊天停掉旧追平轮询，防跨聊天误刷新/误 toast
                                  cachedTableData = null;
@@ -8257,6 +8773,8 @@ const checkRowChanged = (realIdx, row) => {
                              .forEach((name) => on(name, () => {
                                  scheduleSync();
                                  if (name !== 'MESSAGE_SENT') scheduleOverdueCheck();
+                                 // 没有开场白的卡：第一条消息出现后才能套用分表方案
+                                 if (name !== 'MESSAGE_SWIPED' && !cardSheetAutoTimer) scheduleCardSheetAuto();
                              }));
                      } catch (e) { console.warn('[ACU-UI] 订阅楼层事件失败，选项显隐只随表格刷新更新:', e); }
                  };

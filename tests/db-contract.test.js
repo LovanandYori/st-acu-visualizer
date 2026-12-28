@@ -15,6 +15,7 @@
 //       （前端整行编辑的保留名列守卫就是为此存在）
 //   D-7 精确写返回 true/false；通知回调的 meta.persisted 形状
 //   D-8 撞名（同名双表）必须 fail-loud，不得静默写错表
+//   D-10 角色卡分表开关（V17.9.1）依赖的模板接口
 //   D-9 漏填提醒（V17.8.7）照抄的数据库口径：哪些记录算「填过」、哪些楼可填、什么时候触发自动填表、回复太短时跳过哪些批（V17.8.8），
 //       以及 isTableFillInProgress / getTableHistoryContext 的形状。库里没有 isTableFillInProgress
 //       （1.4.2 之前）时前端不启用提醒，这一节只留一条说明
@@ -40,6 +41,8 @@ const METHODS = [
 ];
 // 漏填提醒用到的只读接口：旧库可以没有（前端探测不到就不启用），所以不进上面的必备清单，由 D-9 单独看
 const OPTIONAL_READS = ['isTableFillInProgress', 'getTableHistoryContext', 'getUpdateConfigParams'];
+// 角色卡分表开关（V17.9.1）用到的模板接口：没有时前端提示「版本太旧」，不影响别的功能，由 D-10 单独看
+const TEMPLATE_API = ['getTableTemplate', 'importTemplateFromData', 'syncWorldbookEntries'];
 
 function readIndex(root) {
   for (const c of [
@@ -90,7 +93,7 @@ section('[D-0] 前端实际消费了哪些方法');
   ok(unused.length === 0, '清单里的 13 个方法前端全都调用了（清单未过期）', '未被调用：' + unused.join(','));
   const called = [...front.matchAll(/\.(?:getTable|getDB)\(\)\s*|\bapi\.(\w+)\s*\(|\bdb\.(\w+)\s*\(/g)]
     .map(m => m[1] || m[2]).filter(Boolean);
-  const known = new Set([...METHODS, ...OPTIONAL_READS]);
+  const known = new Set([...METHODS, ...OPTIONAL_READS, ...TEMPLATE_API]);
   const suspicious = [...new Set(called)].filter(m => !known.has(m) && /^(update|delete|insert|import|export|register|open|manual|get|clear)/.test(m));
   ok(suspicious.length === 0, '没有调用清单外的 DB 写/读方法（新增调用需同步本清单）', suspicious.join(','));
 }
@@ -268,6 +271,28 @@ if (DB_PATHS.length === 0) {
         note(skipExposed
           ? '该库的 getUpdateConfigParams 已给出 skipUpdateFloors：前端会直接用它，不再自己从填表结果里认'
           : '该库的 getUpdateConfigParams 还没给出 skipUpdateFloors：前端从填表结果里认全局「跳过最新 N 层」');
+      }
+    }
+
+    section(`[D-10] ${name}：角色卡分表开关依赖的模板接口`);
+    {
+      const chatImport = where(/importTemplateFromData:\s*async function[\s\S]{0,400}?dataMode[\s\S]{0,4000}?applyChatTemplateSnapshotWithReconciliation_ACU\(prepared\.templateObj/m);
+      if (!chatImport) {
+        ok(!where(/importTemplateFromData:/), '该库没有 importTemplateFromData → 前端提示版本太旧（若有这个接口但写法变了，这里会红）'); note('跳过 D-10 其余断言');
+      } else {
+        ok(true, "importTemplateFromData 认 scope:'chat' 和 dataMode"); note(chatImport);
+        const failShape = where(/if \(!applied\.saved\) \{[\s\S]{0,120}?return \{\s*success: false,/m);
+        ok(!!failShape, '没应用成功时返回 { success:false, error }（前端据此把开关弹回）', failShape || ''); note(failShape);
+        const read = where(/getTableTemplate:\s*function[\s\S]{0,120}?normalizeTemplateOperationScope_ACU\(options\?\.scope \|\| 'chat'\)/m);
+        ok(!!read, 'getTableTemplate({ scope }) 分全局 / 当前聊天', read || ''); note(read);
+        const hide = where(/目标模板缺失的既有表：默认隐藏保留[\s\S]{0,120}?hardDeleteMissingSheets === true/m) && where(/kind: 'hide', sheetKey: key/m);
+        ok(!!hide, '模板里没有的表默认隐藏保留、不删数据（面板上写着「数据会留着」）', hide || ''); note(hide);
+        const seed = where(/seedRowsFromTemplateObj: effectiveDataMode === 'seed' \? targetTemplateData : null/m);
+        ok(!!seed, "dataMode:'seed'：模板 content 里的行只当初始数据", seed || ''); note(seed);
+        const zero = where(/updateFrequency=0：该表不参与自动更新/m);
+        ok(!!zero, 'updateFrequency = 0 表示不自动填（「只停更」靠它）', zero || ''); note(zero);
+        const sentinel = where(/updateConfigUiSentinel !== -1\)[\s\S]{0,700}?uc\[field\] === 0\) uc\[field\] = -1/m);
+        ok(!!sentinel, '没有 updateConfigUiSentinel 的老模板里 0 会被当成「跟随全局」（前端先换成新写法再写 0）', sentinel || ''); note(sentinel);
       }
     }
   }

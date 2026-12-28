@@ -84,6 +84,7 @@ function makeWorld({ chat = [], noChat = false } = {}) {
     'const isFloatMode = () => false;',
     // 漏填提醒（V17.8.7）也挂在这些楼层事件上，它自己的行为由 overdue-hint 套件守
     'const scheduleOverdueCheck = () => {};',
+    'let cardSheetAutoTimer = null; const scheduleCardSheetAuto = () => {};',
     decl.latestKey, decl.note, decl.show, decl.sync, decl.hostShows, decl.watch, decl.suppress, decl.floorEvents,
   ], `{
     latestKey: getLatestFloorKey, note: noteOptionDataChange, shouldShow: shouldShowOptions,
